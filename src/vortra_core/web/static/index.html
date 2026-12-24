@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>vortra-core 離線工程工作台</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1 data-i18n="appTitle">vortra-core 離線工程工作台</h1>
+      <div class="sub" data-i18n="appSub">多保真度固定翼無人機物理引擎與稽核套件（100% 本地 / 零外網）</div>
+    </div>
+    <div class="topbar-actions">
+      <button id="langToggleBtn" type="button" title="Toggle Language">繁中 / EN</button>
+      <span id="healthBadge" class="badge warn">連線中...</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="toolbar">
+      <select id="configSelect" aria-label="Aircraft Config"></select>
+      <button id="loadSampleBtn" type="button" data-i18n="btnLoadSample">載入範例機</button>
+      <button id="solveBtn" type="button" class="primary" data-i18n="btnSolve">執行求解</button>
+      <button id="mcRunBtn" type="button" class="primary" data-i18n="btnMc">執行 5,000 次蒙地卡羅</button>
+      <button id="sensBtn" type="button" data-i18n="btnSens">敏感度與診斷建議</button>
+      <button id="paretoBtn" type="button" data-i18n="btnPareto">執行 Pareto NSGA-II</button>
+
+      <span style="margin-left:auto; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+        <span class="status-line" data-i18n="lblExport">匯出：</span>
+        <button id="exportXlsxBtn" type="button" data-export-fmt="xlsx">.xlsx</button>
+        <button id="exportHtmlBtn" type="button" data-export-fmt="html">.html</button>
+        <button id="exportTexBtn" type="button" data-export-fmt="tex">.tex</button>
+        <button id="exportParamBtn" type="button" data-export-fmt="param">.param</button>
+        <button id="exportVspBtn" type="button" data-export-fmt="vspscript">.vspscript</button>
+      </span>
+    </section>
+
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+      <span id="statusBanner" class="status-line">初始化中...</span>
+      <span id="exportStatus" class="status-line mono"></span>
+    </div>
+
+    <div class="layout-split">
+      <aside>
+        <div class="panel">
+          <h2 data-i18n="hdrConfig">飛機組態參數</h2>
+          <div class="form-grid">
+            <div class="field" style="grid-column: span 2;">
+              <label for="inName" data-i18n="lblName">構型名稱 Config Name</label>
+              <input id="inName" type="text" class="mono" />
+            </div>
+            <div class="field">
+              <label for="inMode" data-i18n="lblMode">保真度層級 Fidelity</label>
+              <select id="inMode">
+                <option value="L1" selected data-i18n="optL1">L1（9 項物理升級）</option>
+                <option value="L0" data-i18n="optL0">L0（舊版相容基準）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="inCaliber" data-i18n="lblCaliber">重量口徑 Caliber</label>
+              <select id="inCaliber">
+                <option value="limit" selected data-i18n="optLimit">limit（MTOW 上限）</option>
+                <option value="bom" data-i18n="optBom">bom（設計 MTOW）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="inSpan" data-i18n="lblSpan">翼展 Span (m)</label>
+              <input id="inSpan" type="number" step="0.05" />
+            </div>
+            <div class="field">
+              <label for="inAr" data-i18n="lblAr">展弦比 AR</label>
+              <input id="inAr" type="number" step="0.1" />
+            </div>
+            <div class="field">
+              <label for="inTaper" data-i18n="lblTaper">尖削比 Taper</label>
+              <input id="inTaper" type="number" step="0.05" />
+            </div>
+            <div class="field">
+              <label for="inVcr" data-i18n="lblVcr">巡航速度 V_cr (m/s)</label>
+              <input id="inVcr" type="number" step="0.5" />
+            </div>
+            <div class="field">
+              <label for="inPayload" data-i18n="lblPayload">任務酬載 Payload (kg)</label>
+              <input id="inPayload" type="number" step="0.1" />
+            </div>
+            <div class="field">
+              <label for="inTemp" data-i18n="lblTemp">環境溫度 Temp (&deg;C)</label>
+              <input id="inTemp" type="number" step="1" />
+            </div>
+            <div class="field">
+              <label for="inRh" data-i18n="lblRh">相對濕度 RH (%)</label>
+              <input id="inRh" type="number" step="5" />
+            </div>
+            <div class="field">
+              <label for="inCapAh" data-i18n="lblCapAh">電池容量 Battery (Ah)</label>
+              <input id="inCapAh" type="number" step="0.5" />
+            </div>
+            <div class="field" style="grid-column: span 2;">
+              <label for="inSparOdMm" data-i18n="lblSparOd">大樑外徑 Spar OD (mm)</label>
+              <input id="inSparOdMm" type="number" step="1" />
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h3 data-i18n="hdrSpecJson">組態 JSON（進階）</h3>
+          <textarea id="specJsonEditor" rows="12" class="mono" style="width:100%; font-size:11px;"></textarea>
+        </div>
+
+        <div class="panel">
+          <h3 data-i18n="hdrAdvisories">診斷建議 Advisories</h3>
+          <div id="adviseList" class="status-line" data-i18n="advisePlaceholder">點擊「敏感度與診斷建議」檢視關鍵改善槓桿。</div>
+        </div>
+      </aside>
+
+      <section>
+        <div id="kpiGrid" class="kpi-grid"></div>
+
+        <div class="charts-grid">
+          <div class="panel">
+            <div class="chart-head"><h3 data-i18n="chartVn">ASTM F3116-24 V-n 陣風與機動包線</h3></div>
+            <canvas id="vnChart" width="520" height="260"></canvas>
+          </div>
+          <div class="panel">
+            <div class="chart-head"><h3 data-i18n="chartTwWs">推重比–翼負荷約束圖 T/W–W/S</h3></div>
+            <canvas id="twWsChart" width="520" height="260"></canvas>
+          </div>
+          <div class="panel">
+            <div class="chart-head"><h3 data-i18n="chartSchrenk">Schrenk 10 站位剪力與彎矩</h3></div>
+            <canvas id="schrenkChart" width="520" height="260"></canvas>
+          </div>
+          <div class="panel">
+            <div class="chart-head">
+              <h3 data-i18n="chartMc">蒙地卡羅分佈 Monte Carlo</h3>
+              <select id="mcKpiSelect"></select>
+            </div>
+            <div id="mcStatsText" class="status-line mono" style="margin-bottom:6px;" data-i18n="notRunYet">尚未執行</div>
+            <canvas id="mcChart" width="520" height="240"></canvas>
+          </div>
+          <div class="panel">
+            <div class="chart-head"><h3 data-i18n="chartTornado">龍捲風敏感度 Tornado</h3></div>
+            <canvas id="tornadoChart" width="520" height="260"></canvas>
+          </div>
+          <div class="panel">
+            <div class="chart-head">
+              <h3 data-i18n="chartPareto">柏拉圖前沿 Pareto Frontier</h3>
+              <span id="paretoStatusText" class="status-line mono" data-i18n="notRunYet">尚未執行</span>
+            </div>
+            <canvas id="paretoChart" width="520" height="260"></canvas>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h3 data-i18n="hdrRedlines">硬紅線與診斷目標</h3>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="thTier">層級</th>
+                  <th data-i18n="thSymbol">Symbol</th>
+                  <th data-i18n="thName">項目名稱</th>
+                  <th data-i18n="thValue">數值</th>
+                  <th data-i18n="thThreshold">門檻</th>
+                  <th data-i18n="thMargin">餘裕</th>
+                  <th data-i18n="thStatus">狀態</th>
+                </tr>
+              </thead>
+              <tbody id="redlinesBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h3 data-i18n="hdrGate3">Gate 3 附加型實測日誌（Append-Only）</h3>
+          <div class="form-grid" style="grid-template-columns: repeat(4, 1fr); margin-bottom:10px;">
+            <div class="field"><label for="g3Id" data-i18n="g3Id">編號 ID</label><input id="g3Id" value="G3-01" /></div>
+            <div class="field"><label for="g3Subsystem" data-i18n="g3Subsystem">子系統 Subsystem</label><input id="g3Subsystem" value="aerodynamics" /></div>
+            <div class="field"><label for="g3Kpi" data-i18n="g3Kpi">指標 KPI</label><input id="g3Kpi" value="v_stall_ms" /></div>
+            <div class="field"><label for="g3Unit" data-i18n="g3Unit">單位 Unit</label><input id="g3Unit" value="m/s" /></div>
+            <div class="field"><label for="g3Pred" data-i18n="g3Pred">預測值 Predicted</label><input id="g3Pred" type="number" step="0.01" value="11.5" /></div>
+            <div class="field"><label for="g3Meas" data-i18n="g3Meas">實測值 Measured</label><input id="g3Meas" type="number" step="0.01" value="11.4" /></div>
+            <div class="field">
+              <label for="g3Status" data-i18n="g3Status">狀態 Status</label>
+              <select id="g3Status">
+                <option value="GREEN">GREEN</option>
+                <option value="YELLOW">YELLOW</option>
+                <option value="RED">RED</option>
+              </select>
+            </div>
+            <div class="field" style="display:flex; align-items:flex-end;">
+              <button id="gate3SubmitBtn" type="button" style="width:100%;" data-i18n="btnGate3Append">附加 Gate 3 紀錄</button>
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="g3ThId">ID</th>
+                  <th data-i18n="g3ThConfig">構型</th>
+                  <th data-i18n="g3ThKpi">KPI</th>
+                  <th data-i18n="g3ThPred">預測值</th>
+                  <th data-i18n="g3ThMeas">實測值</th>
+                  <th data-i18n="g3ThKcal">k_cal</th>
+                  <th data-i18n="g3ThStatus">狀態</th>
+                  <th data-i18n="g3ThNotes">備註</th>
+                </tr>
+              </thead>
+              <tbody id="gate3Body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

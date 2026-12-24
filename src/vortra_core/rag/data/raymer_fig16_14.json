@@ -1,0 +1,7 @@
+{
+  "citation": "Raymer, D. P. (1989). Aircraft Design: A Conceptual Approach. AIAA Education Series, Fig. 16.14.",
+  "bibkey": "Raymer_1989_C16",
+  "x_w_root_qc_over_lf": [0.10, 0.20, 0.30, 0.40, 0.50, 0.60],
+  "kf_per_rad": [0.229, 0.401, 0.630, 0.974, 1.432, 2.063],
+  "notes": "Converted from deg^-1 by 180/pi per SPEC.md §4.1 Gap 4"
+}

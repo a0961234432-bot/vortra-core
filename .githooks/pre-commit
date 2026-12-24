@@ -1,0 +1,67 @@
+#!/bin/sh
+set -eu
+
+# vortra-core pre-commit guard (cross-platform POSIX sh)
+# Blocks spreadsheets, secrets, large binaries (>2 MB), and literal terms
+# listed in external $VORTRA_DATA_DIR/precommit_denylist.txt when set.
+
+MAX_BYTES=2097152
+
+staged_files="$(git diff --cached --name-only --diff-filter=ACM)"
+if [ -z "$staged_files" ]; then
+  exit 0
+fi
+
+fail() {
+  printf '[pre-commit BLOCKED] %s\n' "$1" >&2
+  exit 1
+}
+
+# 1. Generic public extension / secret / size guard
+printf '%s\n' "$staged_files" | while IFS= read -r file; do
+  [ -z "$file" ] && continue
+  base="$(basename "$file")"
+  case "$base" in
+    *.xlsx|*.xls|*.env|.env.*|*.pem|*.key|id_rsa*)
+      fail "Forbidden file type/secret: $file"
+      ;;
+  esac
+
+  size="$(git cat-file -s ":$file" 2>/dev/null || echo 0)"
+  if [ "$size" -gt "$MAX_BYTES" ]; then
+    fail "Staged file exceeds 2 MB limit ($size bytes): $file"
+  fi
+done
+
+# 2. Optional local private denylist check (Fail-Closed when VORTRA_DATA_DIR is set)
+if [ "${VORTRA_CI:-0}" != "1" ] && [ -n "${VORTRA_DATA_DIR:-}" ]; then
+  if command -v cygpath >/dev/null 2>&1; then
+    denylist="$(cygpath -u "$VORTRA_DATA_DIR")/precommit_denylist.txt"
+  else
+    denylist="$VORTRA_DATA_DIR/precommit_denylist.txt"
+  fi
+
+  if [ ! -f "$denylist" ]; then
+    fail "Missing local denylist file (Fail-Closed): $denylist"
+  fi
+
+  terms_file="$(mktemp)"
+  trap 'rm -f "$terms_file"' EXIT
+  sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$denylist" \
+    | grep -v '^$' \
+    | grep -v '^#' > "$terms_file" || true
+
+  if [ -s "$terms_file" ]; then
+    printf '%s\n' "$staged_files" | while IFS= read -r file; do
+      [ -z "$file" ] && continue
+      if printf '%s\n' "$file" | grep -Fqi -f "$terms_file"; then
+        fail "Staged filename matches local denylist: $file"
+      fi
+      if git show ":$file" 2>/dev/null | grep -IFqi -f "$terms_file"; then
+        fail "Staged content matches local denylist: $file"
+      fi
+    done
+  fi
+fi
+
+exit 0

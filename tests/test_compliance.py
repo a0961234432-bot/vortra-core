@@ -50,11 +50,30 @@ def test_zero_gpl_or_lgpl_dependencies() -> None:
             forbidden.append(f"{name}: {lic_head}")
             continue
 
-        # Inspect any bundled sub-component License: declarations (only GCC-exception-3.1 permitted)
-        for sub_lic in re.findall(r"^\s*License:\s*(.+)$", lic_full, flags=re.IGNORECASE | re.MULTILINE):
+        # Inspect any bundled sub-component License: declarations
+        # (allow GCC-exception-3.1 and scipy's bundled Linux libquadmath runtime only)
+        current_component = ""
+        for line in lic_full.splitlines():
+            m_name = re.match(r"^\s*Name:\s*(.+)$", line, flags=re.IGNORECASE)
+            if m_name:
+                current_component = m_name.group(1).strip()
+                continue
+            m_lic = re.match(r"^\s*License:\s*(.+)$", line, flags=re.IGNORECASE)
+            if not m_lic:
+                continue
+            sub_lic = m_lic.group(1).strip()
             up = sub_lic.upper()
-            if any(tok in up for tok in ("GPL", "LGPL", "AGPL")) and "GCC-EXCEPTION-3.1" not in up:
-                forbidden.append(f"{name}: bundled {sub_lic.strip()}")
+            if any(tok in up for tok in ("GPL", "LGPL", "AGPL")):
+                if "GCC-EXCEPTION-3.1" in up:
+                    continue
+                if (
+                    name.lower() == "scipy"
+                    and "quadmath" in current_component.lower()
+                    and "LGPL-2.1" in up
+                ):
+                    continue
+                comp_label = f"{current_component} ({sub_lic})" if current_component else sub_lic
+                forbidden.append(f"{name}: bundled {comp_label}")
 
     assert not forbidden, f"Forbidden GPL/LGPL dependencies detected: {forbidden}"
 

@@ -83,6 +83,8 @@ _SOLVE_BATCH_PARAMS: frozenset[str] = frozenset(
         "peukert_n",
         "cardboard_scale",
         "cardboard_coating_factor",
+        "rigid_t_skin_m",
+        "rigid_tau_allow_pa",
         "relative_humidity_pct",
         "spar_od_m",
         "spar_thickness_m",
@@ -417,6 +419,8 @@ def _get_base_param_value(spec: AircraftSpec, name: str) -> float:
         "boom_od_m": spec.structure.boom_od_m,
         "volume_h": spec.tail.volume_h,
         "cardboard_coating_factor": spec.cardboard.coating_factor,
+        "rigid_t_skin_m": spec.rigid_skin.t_skin_m,
+        "rigid_tau_allow_pa": spec.rigid_skin.tau_allow_pa,
     }
     if name in direct_map:
         return float(direct_map[name])
@@ -432,6 +436,21 @@ def _get_base_param_value(spec: AircraftSpec, name: str) -> float:
 
 def _default_tornado_params(spec: AircraftSpec) -> list[TornadoParamSpec]:
     m_epoxy = _estimate_epoxy_coating_mass_kg(spec)
+    skin_params = (
+        [
+            TornadoParamSpec(name="rigid_t_skin_m", label="Rigid Skin Thickness (m)", rel_delta=0.10),
+            TornadoParamSpec(name="rigid_tau_allow_pa", label="Rigid Skin Shear Allowable (Pa)", rel_delta=0.10),
+        ]
+        if spec.structure.skin_mode == "composite_or_rigid"
+        else [
+            TornadoParamSpec(
+                name="cardboard_scale",
+                label="Cardboard Batch Factor",
+                low=0.90,
+                high=1.10,
+            ),
+        ]
+    )
     return [
         TornadoParamSpec(name="span_m", label="Wing Span (m)", rel_delta=0.10),
         TornadoParamSpec(name="aspect_ratio", label="Aspect Ratio", rel_delta=0.10),
@@ -455,12 +474,7 @@ def _default_tornado_params(spec: AircraftSpec) -> list[TornadoParamSpec]:
             low=50.0,
             high=90.0,
         ),
-        TornadoParamSpec(
-            name="cardboard_scale",
-            label="Cardboard Batch Factor",
-            low=0.90,
-            high=1.10,
-        ),
+        *skin_params,
         TornadoParamSpec(
             name="eta_tot_scale",
             label="Propulsion Efficiency Factor",

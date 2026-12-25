@@ -846,3 +846,253 @@ def test_t_unfly_01_web_ui_and_html_export_zero_nan(tmp_path: Path) -> None:
             server.should_exit = True
             thread.join(timeout=5.0)
 
+
+def test_api_presets_includes_rigid_skins(tmp_path: Path) -> None:
+    """GET /api/presets includes 3 rigid_skins presets (GFRP, CFRP, Balsa) with 待實測 confidence_tier."""
+    base_url, server, thread = _start_live_server(tmp_path)
+    try:
+        with urllib.request.urlopen(f"{base_url}/api/presets", timeout=5.0) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+
+        rigid_skins = data["rigid_skins"]
+        assert {rs["id"] for rs in rigid_skins} == {"gfrp_thin", "cfrp_thin", "balsa_plywood"}
+        expected_fields = {"t_skin_m", "tau_allow_pa", "E_skin_pa", "nu_skin", "dbox_area_factor", "confidence_tier"}
+        for rs in rigid_skins:
+            assert set(rs["fields"].keys()) == expected_fields
+            assert rs["fields"]["confidence_tier"] == "待實測"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5.0)
+
+
+@pytest.mark.skipif(not EDGE_EXE.exists(), reason="Local msedge.exe not available for headless test")
+def test_headless_edge_v11_topology_controls_presets_svg_and_html_parity(tmp_path: Path) -> None:
+    """v1.1 Web UI: topology selects, nullable y_boom_m, rigid_skin preset diff, N/A badges, SVG & HTML parity."""
+    base_url, server, thread = _start_live_server(tmp_path)
+    cdp_port = _free_port()
+    edge_proc: subprocess.Popen[str] | None = None
+    cdp: _MiniCDPClient | None = None
+
+    with tempfile.TemporaryDirectory() as user_data_dir:
+        try:
+            edge_proc = subprocess.Popen(
+                [
+                    str(EDGE_EXE),
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    f"--user-data-dir={user_data_dir}",
+                    f"--remote-debugging-port={cdp_port}",
+                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                    "about:blank",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            ws_url = ""
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
+                        targets = json.loads(r.read().decode("utf-8"))
+                        pages = [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+                        if pages:
+                            ws_url = pages[0]["webSocketDebuggerUrl"]
+                            break
+                except Exception:
+                    time.sleep(0.1)
+            assert ws_url, "Headless Edge CDP target did not start"
+
+            cdp = _MiniCDPClient(ws_url)
+            cdp.call("Runtime.enable")
+            cdp.call("Log.enable")
+            cdp.call("Network.enable")
+            cdp.call("Page.enable")
+            cdp.call("Page.navigate", {"url": base_url})
+
+            def _eval(expr: str) -> Any:
+                res = cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+                return res.get("result", {}).get("value")
+
+            ready = False
+            for _ in range(100):
+                if _eval(
+                    "Boolean(document.querySelector('[data-bind=\"tail.tail_type\"]')) && "
+                    "Boolean(document.querySelector('[data-bind=\"structure.boom_layout\"]')) && "
+                    "Boolean(document.querySelector('[data-bind=\"structure.skin_mode\"]')) && "
+                    "Boolean(document.querySelector('[data-bind=\"propulsion.n_motors\"]')) && "
+                    "(document.querySelector('#kpiGrid')?.children?.length || 0) > 0"
+                ):
+                    ready = True
+                    break
+                time.sleep(0.1)
+            assert ready, "v1.1 topology controls failed to initialize in Workbench UI"
+
+            # 1. Switch to v_tail + twin_boom, test nullable y_boom_m (blank -> value -> blank)
+            _eval(
+                "(() => {"
+                " const t = document.querySelector('[data-bind=\"tail.tail_type\"]');"
+                " t.value = 'v_tail'; t.dispatchEvent(new Event('change', { bubbles: true }));"
+                " const b = document.querySelector('[data-bind=\"structure.boom_layout\"]');"
+                " b.value = 'twin_boom'; b.dispatchEvent(new Event('change', { bubbles: true }));"
+                " const yb = document.querySelector('[data-bind=\"structure.y_boom_m\"]');"
+                " yb.value = '0.45'; yb.dispatchEvent(new Event('change', { bubbles: true }));"
+                "})()"
+            )
+            time.sleep(0.5)
+            assert _eval("document.querySelector('[data-bind=\"tail.tail_type\"]')?.value") == "v_tail"
+            assert _eval("document.querySelector('[data-bind=\"structure.boom_layout\"]')?.value") == "twin_boom"
+            svg_bad_vt = _eval(
+                "Array.from(document.querySelectorAll('#planformSvg *')).filter(n => "
+                "Array.from(n.attributes).some(a => /NaN|Infinity|undefined/i.test(a.value))).length"
+            )
+            assert svg_bad_vt == 0
+
+            # Clear y_boom_m -> stores null (input stays empty string)
+            _eval(
+                "(() => {"
+                " const yb = document.querySelector('[data-bind=\"structure.y_boom_m\"]');"
+                " yb.value = ''; yb.dispatchEvent(new Event('change', { bubbles: true }));"
+                "})()"
+            )
+            time.sleep(0.3)
+            assert _eval("document.querySelector('[data-bind=\"structure.y_boom_m\"]')?.value") == ""
+
+            # 2. Switch to tailless + twin_boom + n_motors=2 + composite_or_rigid
+            _eval(
+                "(() => {"
+                " const t = document.querySelector('[data-bind=\"tail.tail_type\"]');"
+                " t.value = 'tailless'; t.dispatchEvent(new Event('change', { bubbles: true }));"
+                " const nm = document.querySelector('[data-bind=\"propulsion.n_motors\"]');"
+                " nm.value = '2'; nm.dispatchEvent(new Event('change', { bubbles: true }));"
+                " const sm = document.querySelector('[data-bind=\"structure.skin_mode\"]');"
+                " sm.value = 'composite_or_rigid'; sm.dispatchEvent(new Event('change', { bubbles: true }));"
+                "})()"
+            )
+            time.sleep(0.6)
+
+            # Explicit N/A notice/badge for tailless + twin_boom, SF_skin,rigid + OEI in KPI grid, 0 NaN in SVG
+            kpi_text = _eval("document.querySelector('#kpiGrid')?.textContent || ''") or ""
+            assert "SF_skin,rigid" in kpi_text or "待實測" in kpi_text
+            assert "OEI" in kpi_text
+
+            svg_bad_tl = _eval(
+                "Array.from(document.querySelectorAll('#planformSvg *')).filter(n => "
+                "Array.from(n.attributes).some(a => /NaN|Infinity|undefined/i.test(a.value))).length"
+            )
+            assert svg_bad_tl == 0
+
+            # Audit Redlines must show N/A badges as neutral (not fail/danger)
+            _eval("document.querySelector('[data-mode-btn=\"audit\"]').click()")
+            na_fail_count = _eval(
+                "Array.from(document.querySelectorAll('#redlinesBody tr')).filter(tr => "
+                "tr.textContent.includes('N/A') && tr.querySelector('.badge.fail, .badge.danger')).length"
+            )
+            assert na_fail_count == 0
+
+            # 3. Full Spec Modal: rigid_skin tab + preset diff preview -> Confirm Apply (zero silent overwrite)
+            _eval("document.querySelector('#openFullSpecBtn').click()")
+            _eval(
+                "(() => { const tabs = Array.from(document.querySelectorAll('#modalTabs button')); "
+                "const rsTab = tabs.find(b => b.textContent.toLowerCase().includes('rigid')); "
+                "if (rsTab) rsTab.click(); })()"
+            )
+            has_rs_tab = _eval(
+                "Boolean(document.querySelector('#modalBody [data-modal-path=\"rigid_skin.t_skin_m\"]'))"
+            )
+            assert has_rs_tab, "Full Spec Modal missing rigid_skin tab"
+            preset_sel_ok = _eval(
+                "(() => {"
+                " const sel = document.querySelector('#modalRigidSkinPresetSelect, #rigidSkinPresetSelect');"
+                " if (!sel) return false;"
+                " const opt = Array.from(sel.options).find(o => o.value && o.value.includes('cfrp'));"
+                " if (!opt) return false;"
+                " sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true }));"
+                " return true;"
+                "})()"
+            )
+            assert preset_sel_ok, "Rigid skin preset selector or cfrp_thin option missing"
+            diff_ok = _eval(
+                "(() => {"
+                " const d = document.querySelector('#modalRigidSkinPresetDiff, #rigidSkinPresetDiff');"
+                " return Boolean(d && !d.hidden && d.textContent.includes('→'));"
+                "})()"
+            )
+            assert diff_ok, "Rigid skin preset diff preview did not appear"
+            _eval("document.querySelector('#modalApplyRigidSkinPresetBtn, #applyRigidSkinPresetBtn').click()")
+            _eval("document.querySelector('#modalApplyBtn').click()")
+            time.sleep(0.5)
+
+            # 4. /api/solve vs /api/export/html KPI parity for v1.1 multi-topology spec
+            with urllib.request.urlopen(f"{base_url}/api/sample-spec", timeout=5.0) as r:
+                v11_spec = json.loads(r.read().decode("utf-8"))["spec"]
+            v11_spec["tail"]["tail_type"] = "tailless"
+            v11_spec["tail"]["winglet_area_m2"] = 0.05
+            v11_spec["structure"]["boom_layout"] = "twin_boom"
+            v11_spec["structure"]["skin_mode"] = "composite_or_rigid"
+            v11_spec["propulsion"]["n_motors"] = 2
+            v11_spec["propulsion"]["static_thrust_n"] = 18.0
+            v11_spec["rigid_skin"] = {
+                "t_skin_m": 0.0004,
+                "tau_allow_pa": 65.0e6,
+                "E_skin_pa": 45.0e9,
+                "nu_skin": 0.30,
+                "dbox_area_factor": 0.065,
+                "confidence_tier": "待實測",
+            }
+
+            req_solve = urllib.request.Request(
+                f"{base_url}/api/solve",
+                data=json.dumps({"spec": v11_spec, "mode": "L1", "caliber": "limit"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req_solve, timeout=10.0) as r:
+                solve_bundle = json.loads(r.read().decode("utf-8"))
+
+            req_html = urllib.request.Request(
+                f"{base_url}/api/export/html",
+                data=json.dumps({"spec": v11_spec, "mode": "L1", "caliber": "limit"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req_html, timeout=15.0) as r:
+                exported_html = r.read().decode("utf-8")
+
+            m_data = re.search(r"const VORTRA_DATA = (\{.*?\});", exported_html, re.S)
+            assert m_data is not None
+            html_bundle = json.loads(m_data.group(1))["bundle"]
+            assert html_bundle["structures"]["sf_skin_rigid"] == pytest.approx(
+                solve_bundle["structures"]["sf_skin_rigid"], abs=1e-12
+            )
+            assert html_bundle["propulsion"]["oei_thrust_margin"] == pytest.approx(
+                solve_bundle["propulsion"]["oei_thrust_margin"], abs=1e-12
+            )
+            assert '="NaN"' not in exported_html and ": NaN" not in exported_html
+
+            cdp.drain_events(0.3)
+            console_errors = [
+                ev
+                for ev in cdp.events
+                if (ev.get("method") == "Runtime.consoleAPICalled" and ev.get("params", {}).get("type") == "error")
+                or ev.get("method") == "Runtime.exceptionThrown"
+            ]
+            external_reqs = [
+                ev.get("params", {}).get("request", {}).get("url", "")
+                for ev in cdp.events
+                if ev.get("method") == "Network.requestWillBeSent"
+                and not ev.get("params", {}).get("request", {}).get("url", "").startswith((base_url, "data:"))
+            ]
+            assert not console_errors, f"Console errors in v1.1 Web UI: {console_errors}"
+            assert not external_reqs, f"External requests in v1.1 Web UI: {external_reqs}"
+        finally:
+            if cdp is not None:
+                cdp.close()
+            if edge_proc is not None:
+                edge_proc.terminate()
+                edge_proc.wait(timeout=5)
+            server.should_exit = True
+            thread.join(timeout=5.0)
+
+

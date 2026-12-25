@@ -173,7 +173,7 @@ def default_design_variables(spec: AircraftSpec) -> list[DesignVariableSpec]:
     min_boom_mm = max(8.0, 2.5 * spec.structure.boom_thickness_m * 1000.0)
     vh = spec.tail.volume_h
 
-    return [
+    vars_list = [
         DesignVariableSpec(
             name="span_m",
             low=min(b, max(0.8, 0.75 * b)),
@@ -204,17 +204,23 @@ def default_design_variables(spec: AircraftSpec) -> list[DesignVariableSpec]:
             low=min(spar_od_mm, max(min_od_mm, 0.75 * spar_od_mm)),
             high=max(spar_od_mm, max(min_od_mm + 4.0, 1.60 * spar_od_mm)),
         ),
-        DesignVariableSpec(
-            name="boom_od_mm",
-            low=min(boom_od_mm, max(min_boom_mm, 0.75 * boom_od_mm)),
-            high=max(boom_od_mm, max(min_boom_mm + 4.0, 1.75 * boom_od_mm)),
-        ),
-        DesignVariableSpec(
-            name="volume_h",
-            low=min(vh, max(0.25, 0.65 * vh)),
-            high=max(vh, min(0.80, 1.35 * vh)),
-        ),
     ]
+    if spec.tail.tail_type != "tailless":
+        vars_list.extend(
+            [
+                DesignVariableSpec(
+                    name="boom_od_mm",
+                    low=min(boom_od_mm, max(min_boom_mm, 0.75 * boom_od_mm)),
+                    high=max(boom_od_mm, max(min_boom_mm + 4.0, 1.75 * boom_od_mm)),
+                ),
+                DesignVariableSpec(
+                    name="volume_h",
+                    low=min(vh, max(0.25, 0.65 * vh)),
+                    high=max(vh, min(0.80, 1.35 * vh)),
+                ),
+            ]
+        )
+    return vars_list
 
 
 def default_objectives() -> list[ObjectiveSpec]:
@@ -295,20 +301,37 @@ def _evaluate_population(
         v = np.maximum(0.0, (limit - val) / denom)
         return np.where(np.isfinite(val), v, 100.0)
 
+    is_tailless = spec.tail.tail_type == "tailless"
+    is_rigid_skin = spec.structure.skin_mode == "composite_or_rigid"
+    sm_c1_lo, sm_c1_hi = (0.05, 0.12) if is_tailless else (0.08, 0.15)
+    sm_c3_lo, sm_c3_hi = (0.05, 0.15) if is_tailless else (0.08, 0.18)
+
     viol_map: dict[str, np.ndarray] = {
         "OEW": _le_viol(np.asarray(batch_res["oew_kg"], dtype=np.float64), m.oew_max_kg),
         "MTOW": _le_viol(np.asarray(batch_res["w_act_kg"], dtype=np.float64), m.mtow_limit_kg),
         "V_s": _le_viol(np.asarray(batch_res["v_stall_ms"], dtype=np.float64), m.v_stall_req_ms),
-        "SM_C1_low": _ge_viol(np.asarray(batch_res["sm_c1"], dtype=np.float64), 0.08),
-        "SM_C1_high": _le_viol(np.asarray(batch_res["sm_c1"], dtype=np.float64), 0.15),
-        "SM_C3_low": _ge_viol(np.asarray(batch_res["sm_c3"], dtype=np.float64), 0.08),
-        "SM_C3_high": _le_viol(np.asarray(batch_res["sm_c3"], dtype=np.float64), 0.18),
+        "SM_C1_low": _ge_viol(np.asarray(batch_res["sm_c1"], dtype=np.float64), sm_c1_lo),
+        "SM_C1_high": _le_viol(np.asarray(batch_res["sm_c1"], dtype=np.float64), sm_c1_hi),
+        "SM_C3_low": _ge_viol(np.asarray(batch_res["sm_c3"], dtype=np.float64), sm_c3_lo),
+        "SM_C3_high": _le_viol(np.asarray(batch_res["sm_c3"], dtype=np.float64), sm_c3_hi),
         "SF_spar": _ge_viol(np.asarray(batch_res["sf_spar"], dtype=np.float64), 2.0),
         "SF_buck": _ge_viol(np.asarray(batch_res["sf_buck"], dtype=np.float64), 1.50),
-        "theta_boom": _le_viol(np.asarray(batch_res["theta_boom_deg"], dtype=np.float64), 2.0),
-        "SF_boom": _ge_viol(np.asarray(batch_res["sf_boom"], dtype=np.float64), 2.0),
+        "theta_boom": (
+            np.zeros(n_pop, dtype=np.float64)
+            if is_tailless
+            else _le_viol(np.asarray(batch_res["theta_boom_deg"], dtype=np.float64), 2.0)
+        ),
+        "SF_boom": (
+            np.zeros(n_pop, dtype=np.float64)
+            if is_tailless
+            else _ge_viol(np.asarray(batch_res["sf_boom"], dtype=np.float64), 2.0)
+        ),
         "SF_skin,80": _ge_viol(np.asarray(batch_res["sf_skin_80"], dtype=np.float64), 2.0),
-        "SF_skin,90": _ge_viol(np.asarray(batch_res["sf_skin_90"], dtype=np.float64), 2.0),
+        "SF_skin,90": (
+            np.zeros(n_pop, dtype=np.float64)
+            if is_rigid_skin
+            else _ge_viol(np.asarray(batch_res["sf_skin_90"], dtype=np.float64), 2.0)
+        ),
         "SF_joints": _ge_viol(np.asarray(batch_res["sf_joints"], dtype=np.float64), 2.0),
         "F_rail": _le_viol(np.asarray(batch_res["f_rail_n"], dtype=np.float64), spec.joints.rail_limit_n),
         "I_sag,pk": _le_viol(np.asarray(batch_res["i_sag_pk_a"], dtype=np.float64), spec.battery.i_max_a),

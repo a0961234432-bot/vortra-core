@@ -39,7 +39,7 @@ def build_arduplane_params(spec: AircraftSpec, bundle: SolveBundle) -> dict[str,
     v_low = round(max(v_crt + 0.6, min(v_nom - 0.6, 0.89 * v_nom)), 2)
     v_arm = round(max(v_low + 0.5, 0.96 * v_nom), 2)
 
-    return {
+    params: dict[str, float | int] = {
         "ARSPD_FBW_MIN": int(arspd_min),
         "TRIM_ARSPD_CM": int(trim_arspd_cm),
         "ARSPD_FBW_MAX": int(arspd_max),
@@ -54,6 +54,15 @@ def build_arduplane_params(spec: AircraftSpec, bundle: SolveBundle) -> dict[str,
         "BATT_CRT_VOLT": float(v_crt),
         "BATT_ARM_VOLT": float(v_arm),
     }
+
+    tail_type = spec.tail.tail_type
+    if tail_type == "v_tail":
+        params["VTAIL_OUTPUT"] = 1
+    elif tail_type == "tailless":
+        params["SERVO1_FUNCTION"] = 77
+        params["SERVO2_FUNCTION"] = 78
+
+    return params
 
 
 def export_param(
@@ -73,6 +82,14 @@ def export_param(
         f"# Caliber: {solved.caliber} | W_act={solved.mass.w_act_kg:.4f} kg | Vs={solved.aerodynamics.v_stall_ms:.3f} m/s | Vcr={spec.mission.v_cruise_ms:.2f} m/s",
         f"# Battery: {spec.battery.name} ({spec.battery.capacity_ah:.2f} Ah, Vnom={spec.battery.nominal_voltage_v:.2f} V)",
     ]
+    if spec.tail.tail_type == "v_tail":
+        lines.append(
+            "# V-Tail ruddervator mixing enabled (VTAIL_OUTPUT=1; SERVO2_FUNCTION=79, SERVO4_FUNCTION=80)"
+        )
+    elif spec.tail.tail_type == "tailless":
+        lines.append(
+            "# Tailless elevon mixing enabled (SERVO1_FUNCTION=77 Left Elevon, SERVO2_FUNCTION=78 Right Elevon)"
+        )
     for name, val in params.items():
         if isinstance(val, int):
             lines.append(f"{name},{val}")

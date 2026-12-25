@@ -1,4 +1,4 @@
-"""Offline SSOT preset library for fixed-wing airfoils and LiPo/Li-ion battery packs."""
+"""Offline SSOT preset library for airfoils, battery packs, and rigid/composite skins."""
 
 from __future__ import annotations
 
@@ -154,10 +154,59 @@ def _build_battery_presets() -> tuple[dict[str, Any], ...]:
 
 BATTERY_PRESETS: tuple[dict[str, Any], ...] = _build_battery_presets()
 
+RIGID_SKIN_PRESETS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "gfrp_thin",
+        "name": "GFRP 薄玻纖複合蒙皮 (0.5 mm)",
+        "material": "GFRP",
+        "description_zh": "保守薄玻纖複合蒙皮預設（0.5 mm，待試片實測）",
+        "description_en": "Conservative thin GFRP composite skin preset (0.5 mm, unmeasured)",
+        "fields": {
+            "t_skin_m": 0.0005,
+            "tau_allow_pa": 35.0e6,
+            "E_skin_pa": 14.0e9,
+            "nu_skin": 0.25,
+            "dbox_area_factor": 0.065,
+            "confidence_tier": "待實測",
+        },
+    },
+    {
+        "id": "cfrp_thin",
+        "name": "CFRP 薄碳纖複合蒙皮 (0.4 mm)",
+        "material": "CFRP",
+        "description_zh": "高剛度薄碳纖複合蒙皮預設（0.4 mm，待試片實測）",
+        "description_en": "High-stiffness thin CFRP composite skin preset (0.4 mm, unmeasured)",
+        "fields": {
+            "t_skin_m": 0.0004,
+            "tau_allow_pa": 65.0e6,
+            "E_skin_pa": 45.0e9,
+            "nu_skin": 0.30,
+            "dbox_area_factor": 0.065,
+            "confidence_tier": "待實測",
+        },
+    },
+    {
+        "id": "balsa_plywood",
+        "name": "Balsa / 航空合板蒙皮 (1.5 mm)",
+        "material": "Balsa / Birch Plywood",
+        "description_zh": "傳統巴爾杉木／航空合板扭力盒蒙皮預設（1.5 mm，待實測）",
+        "description_en": "Classic balsa / aircraft plywood D-box skin preset (1.5 mm, unmeasured)",
+        "fields": {
+            "t_skin_m": 0.0015,
+            "tau_allow_pa": 6.5e6,
+            "E_skin_pa": 3.5e9,
+            "nu_skin": 0.30,
+            "dbox_area_factor": 0.065,
+            "confidence_tier": "待實測",
+        },
+    },
+)
+
 
 def get_presets_payload() -> dict[str, list[dict[str, Any]]]:
     """Return a deep-copied offline presets payload suitable for JSON serialization."""
     return {
         "airfoils": [deepcopy(item) for item in AIRFOIL_PRESETS],
         "batteries": [deepcopy(item) for item in BATTERY_PRESETS],
+        "rigid_skins": [deepcopy(item) for item in RIGID_SKIN_PRESETS],
     }

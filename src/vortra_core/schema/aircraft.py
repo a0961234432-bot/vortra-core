@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import csv
 import math
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from vortra_core.exceptions import PhysicsValidationError
 
@@ -17,6 +18,10 @@ CaliberMode = Literal["limit", "bom", "both"]
 ProvenanceTier = Literal["measured", "simulated", "literature", "assumed"]
 FluteType = Literal["E", "B", "C", "EE", "EB", "BC"]
 FuselageShape = Literal["box_tapered", "cylinder_tapered"]
+TailType = Literal["conventional", "v_tail", "tailless"]
+BoomLayout = Literal["single_boom", "twin_boom"]
+SkinMode = Literal["corrugated_cardboard", "composite_or_rigid"]
+ConfidenceTier = Literal["經驗公式估算", "數值模擬", "實測", "待實測"]
 
 
 def _check_finite(value: float, name: str) -> float:
@@ -228,6 +233,9 @@ class FuselageSpec(_StrictBase):
 
 
 class TailSpec(_StrictBase):
+    tail_type: TailType = "conventional"
+    v_tail_dihedral_deg: float = 35.0
+    winglet_area_m2: float = 0.0
     arm_h_m: float = 0.85
     arm_v_m: float | None = None
     volume_h: float = 0.42
@@ -243,6 +251,12 @@ class TailSpec(_StrictBase):
 
     @model_validator(mode="after")
     def _validate(self) -> TailSpec:
+        dihedral = _check_finite(self.v_tail_dihedral_deg, "tail.v_tail_dihedral_deg")
+        if dihedral <= 0.0 or dihedral >= 85.0:
+            raise PhysicsValidationError(
+                f"tail.v_tail_dihedral_deg must satisfy 0 < deg < 85, got {dihedral}"
+            )
+        _check_nonneg(self.winglet_area_m2, "tail.winglet_area_m2")
         _check_pos(self.arm_h_m, "tail.arm_h_m")
         if self.arm_v_m is not None:
             _check_pos(self.arm_v_m, "tail.arm_v_m")
@@ -282,6 +296,9 @@ class GearSpec(_StrictBase):
 
 
 class PropulsionSpec(_StrictBase):
+    """Propulsion parameters (`static_thrust_n` and `thrust_stand_csv` are per-motor caliber)."""
+
+    n_motors: int = 1
     prop_name: str = "generic_16x10"
     diameter_m: float = 0.4064
     pitch_m: float = 0.2540
@@ -294,8 +311,21 @@ class PropulsionSpec(_StrictBase):
     go_around_thrust_factor: float = 0.75
     thrust_stand_csv: str | None = None
 
+    @field_validator("n_motors", mode="before")
+    @classmethod
+    def _validate_n_motors_type(cls, value: Any) -> int:
+        if isinstance(value, bool) or not isinstance(value, Integral):
+            raise PhysicsValidationError(
+                f"propulsion.n_motors must be an integer, got {type(value).__name__}"
+            )
+        return int(value)
+
     @model_validator(mode="after")
     def _validate(self) -> PropulsionSpec:
+        if self.n_motors < 1:
+            raise PhysicsValidationError(
+                f"propulsion.n_motors must be >= 1, got {self.n_motors}"
+            )
         _check_pos(self.diameter_m, "propulsion.diameter_m")
         _check_pos(self.pitch_m, "propulsion.pitch_m")
         ep = _check_pos(self.eta_p, "propulsion.eta_p")
@@ -360,6 +390,10 @@ class BatterySpec(_StrictBase):
 
 
 class StructureSpec(_StrictBase):
+    boom_layout: BoomLayout = "single_boom"
+    y_boom_m: float | None = None
+    skin_mode: SkinMode = "corrugated_cardboard"
+
     spar_od_m: float = 0.030
     spar_thickness_m: float = 0.001
     spar_e_pa: float = 65.0e9
@@ -388,6 +422,8 @@ class StructureSpec(_StrictBase):
 
     @model_validator(mode="after")
     def _validate(self) -> StructureSpec:
+        if self.y_boom_m is not None:
+            _check_pos(self.y_boom_m, "structure.y_boom_m")
         sod = _check_pos(self.spar_od_m, "structure.spar_od_m")
         st = _check_pos(self.spar_thickness_m, "structure.spar_thickness_m")
         if sod <= 2.0 * st:
@@ -429,6 +465,26 @@ class StructureSpec(_StrictBase):
             raise PhysicsValidationError(f"structure.sf_ult must be >= 1.0, got {sfu}")
         _check_nonneg(self.gust_u_de_vc_ms, "structure.gust_u_de_vc_ms")
         _check_nonneg(self.gust_u_de_vd_ms, "structure.gust_u_de_vd_ms")
+        return self
+
+
+class RigidSkinSpec(_StrictBase):
+    t_skin_m: float = 0.0005
+    tau_allow_pa: float = 35.0e6
+    E_skin_pa: float = 14.0e9
+    nu_skin: float = 0.25
+    dbox_area_factor: float = 0.065
+    confidence_tier: ConfidenceTier = "待實測"
+
+    @model_validator(mode="after")
+    def _validate(self) -> RigidSkinSpec:
+        _check_pos(self.t_skin_m, "rigid_skin.t_skin_m")
+        _check_pos(self.tau_allow_pa, "rigid_skin.tau_allow_pa")
+        _check_pos(self.E_skin_pa, "rigid_skin.E_skin_pa")
+        nu = _check_nonneg(self.nu_skin, "rigid_skin.nu_skin")
+        if nu >= 0.5:
+            raise PhysicsValidationError(f"rigid_skin.nu_skin must be < 0.5, got {nu}")
+        _check_pos(self.dbox_area_factor, "rigid_skin.dbox_area_factor")
         return self
 
 
@@ -585,11 +641,22 @@ class AircraftSpec(_StrictBase):
     battery: BatterySpec = Field(default_factory=BatterySpec)
     structure: StructureSpec = Field(default_factory=StructureSpec)
     cardboard: CardboardSpec = Field(default_factory=CardboardSpec)
+    rigid_skin: RigidSkinSpec = Field(default_factory=RigidSkinSpec)
     joints: JointsSpec = Field(default_factory=JointsSpec)
     bom_items: list[BomItem] = Field(default_factory=list)
     bom_csv: str | None = None
     fidelity: FidelityConfig = Field(default_factory=FidelityConfig)
     provenance: dict[str, ProvenanceTier] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_cross_topology(self) -> AircraftSpec:
+        if self.structure.y_boom_m is not None and self.structure.y_boom_m >= 0.5 * self.wing.span_m:
+            raise PhysicsValidationError(
+                f"structure.y_boom_m ({self.structure.y_boom_m}) must be < 0.5 * wing.span_m "
+                f"({0.5 * self.wing.span_m})"
+            )
+        # tailless + twin_boom is explicitly permitted and handled gracefully as N/A
+        return self
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> AircraftSpec:

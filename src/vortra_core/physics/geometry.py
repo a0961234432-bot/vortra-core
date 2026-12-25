@@ -7,14 +7,16 @@ from typing import Any, Literal
 
 import numpy as np
 
-from vortra_core.exceptions import PhysicsValidationError
+from vortra_core.exceptions import PhysicsValidationError, PhysicsWarning
 from vortra_core.physics.atmosphere import (
+    as_float64,
     is_scalar_value,
     maybe_scalar,
     require_nonneg,
     require_positive,
 )
-from vortra_core.schema.aircraft import AircraftSpec
+from vortra_core.rag.registry import check_equation_bounds
+from vortra_core.schema.aircraft import AircraftSpec, TailType
 
 
 def compute_geometry(
@@ -28,11 +30,23 @@ def compute_geometry(
     volume_v: float | np.ndarray,
     arm_h_m: float | np.ndarray,
     arm_v_m: float | np.ndarray | None = None,
-) -> dict[str, float | np.ndarray]:
+    tail_type: TailType = "conventional",
+    v_tail_dihedral_deg: float | np.ndarray = 35.0,
+    winglet_area_m2: float | np.ndarray = 0.0,
+) -> dict[str, Any]:
     """Compute wing, spar-clearance, and empennage reference geometry (scalar or 1D batch)."""
-    inputs = [span_m, aspect_ratio, taper_ratio, ht_ratio, tc_ratio, eff_mask_m, volume_h, volume_v, arm_h_m]
-    if arm_v_m is not None:
-        inputs.append(arm_v_m)
+    if tail_type not in ("conventional", "v_tail", "tailless"):
+        raise PhysicsValidationError(f"Unsupported tail_type: {tail_type}")
+
+    inputs: list[Any] = [span_m, aspect_ratio, taper_ratio, ht_ratio, tc_ratio, eff_mask_m]
+    if tail_type != "tailless":
+        inputs.extend([volume_h, volume_v, arm_h_m])
+        if arm_v_m is not None:
+            inputs.append(arm_v_m)
+    if tail_type == "v_tail":
+        inputs.append(v_tail_dihedral_deg)
+    if tail_type == "tailless":
+        inputs.append(winglet_area_m2)
     scalar = all(is_scalar_value(v) for v in inputs)
 
     b = require_positive(span_m, "span_m")
@@ -45,10 +59,6 @@ def compute_geometry(
     mask = require_nonneg(eff_mask_m, "eff_mask_m")
     if bool(np.any(mask >= b)):
         raise PhysicsValidationError("eff_mask_m must be < span_m")
-    vh = require_positive(volume_h, "volume_h")
-    vv = require_positive(volume_v, "volume_v")
-    lh = require_positive(arm_h_m, "arm_h_m")
-    lv = lh if arm_v_m is None else require_positive(arm_v_m, "arm_v_m")
 
     s_w = (b**2) / ar
     c_r = 2.0 * (b / ar) / (1.0 + lam)
@@ -56,9 +66,45 @@ def compute_geometry(
     mac = (2.0 / 3.0) * c_r * (1.0 + lam + lam**2) / (1.0 + lam)
     h_eff_r_mm = ht * tc * c_r * 1000.0
     h_eff_t_mm = ht * tc * c_t * 1000.0
-    s_h = vh * s_w * mac / lh
-    s_v = vv * s_w * b / lv
     s_exp_ratio = (s_w - mask * c_r) / s_w
+
+    warnings: list[PhysicsWarning] = []
+    if tail_type == "tailless":
+        wl_area = require_nonneg(winglet_area_m2, "winglet_area_m2")
+        b_shape = np.broadcast_shapes(s_w.shape, wl_area.shape)
+        s_h = np.zeros(b_shape, dtype=np.float64)
+        s_v = np.broadcast_to(wl_area, b_shape).astype(np.float64, copy=False)
+        s_vtail_tot = np.zeros(b_shape, dtype=np.float64)
+    else:
+        vh = require_positive(volume_h, "volume_h")
+        vv = require_positive(volume_v, "volume_v")
+        lh = require_positive(arm_h_m, "arm_h_m")
+        lv = lh if arm_v_m is None else require_positive(arm_v_m, "arm_v_m")
+        if tail_type == "conventional":
+            s_h = vh * s_w * mac / lh
+            s_v = vv * s_w * b / lv
+            s_vtail_tot = np.zeros_like(s_w, dtype=np.float64)
+        else:  # "v_tail"
+            gamma_deg = as_float64(v_tail_dihedral_deg, "v_tail_dihedral_deg")
+            if bool(np.any((gamma_deg <= 0.0) | (gamma_deg >= 85.0))):
+                raise PhysicsValidationError(
+                    "v_tail_dihedral_deg must satisfy 0 < deg < 85"
+                )
+            gamma_rad = np.deg2rad(gamma_deg)
+            cos2 = np.cos(gamma_rad) ** 2
+            sin2 = np.sin(gamma_rad) ** 2
+            s_h_req = vh * s_w * mac / lh
+            s_v_req = vv * s_w * b / lv
+            s_vtail_tot = np.maximum(s_h_req / cos2, s_v_req / sin2)
+            s_h = s_vtail_tot * cos2
+            s_v = s_vtail_tot * sin2
+            warnings.extend(
+                check_equation_bounds(
+                    "L1_VTAIL_PROJECTION",
+                    {"v_tail_dihedral_deg": gamma_deg},
+                    subsystem="aerodynamics",
+                )
+            )
 
     return {
         "s_w": maybe_scalar(s_w, scalar),
@@ -69,7 +115,9 @@ def compute_geometry(
         "h_eff_t_mm": maybe_scalar(h_eff_t_mm, scalar),
         "s_h": maybe_scalar(s_h, scalar),
         "s_v": maybe_scalar(s_v, scalar),
+        "s_vtail_tot": maybe_scalar(s_vtail_tot, scalar),
         "s_exp_ratio": maybe_scalar(s_exp_ratio, scalar),
+        "warnings": warnings,
     }
 
 
@@ -147,7 +195,15 @@ def compute_mass_cg(
     m_spar = float(spar_sec["area"]) * b * spec.structure.spar_rho_kg_m3
 
     boom_sec = compute_tube_section(spec.structure.boom_od_m, spec.structure.boom_thickness_m)
-    m_boom = float(boom_sec["area"]) * spec.structure.boom_length_m * spec.structure.boom_rho_kg_m3
+    m_boom_single = (
+        float(boom_sec["area"]) * spec.structure.boom_length_m * spec.structure.boom_rho_kg_m3
+    )
+    boom_mult = (
+        0.0
+        if spec.tail.tail_type == "tailless"
+        else (2.0 if spec.structure.boom_layout == "twin_boom" else 1.0)
+    )
+    m_boom = boom_mult * m_boom_single
 
     m_batt = spec.battery.mass_kg
 
@@ -159,7 +215,9 @@ def compute_mass_cg(
         flap_servo_handled = False
 
         for item in spec.bom_items:
-            if item.measured_mass_kg is not None:
+            if item.formula_rule == "boom" and spec.tail.tail_type == "tailless":
+                m_i = 0.0
+            elif item.measured_mass_kg is not None:
                 m_i = item.measured_mass_kg
             elif item.formula_rule == "wing":
                 m_i = m_wing

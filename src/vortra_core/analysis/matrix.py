@@ -416,12 +416,13 @@ def compute_tw_ws_constraints(
             rpm_nominal=spec.propulsion.rpm_nominal,
         )
 
+    n_motors = spec.propulsion.n_motors
     t0_eval = prop_model.eval_thrust_power(0.0, spec.propulsion.rpm_nominal, rho)
-    t0_avail = max(float(t0_eval["thrust_n"]), 1e-6)
+    t0_avail = max(float(t0_eval["thrust_n"]) * n_motors, 1e-6)
 
     def _thrust_lapse(v_ms: float | np.ndarray) -> np.ndarray:
         ev = prop_model.eval_thrust_power(v_ms, spec.propulsion.rpm_nominal, rho)
-        t_v = np.asarray(ev["thrust_n"], dtype=np.float64)
+        t_v = np.asarray(ev["thrust_n"], dtype=np.float64) * n_motors
         return np.maximum(t_v / t0_avail, 0.05)
 
     ws_grid = np.linspace(ws_min_pa, ws_max_pa, n_points, dtype=np.float64)

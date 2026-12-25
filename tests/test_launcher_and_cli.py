@@ -291,3 +291,111 @@ def test_headless_edge_config_switcher_and_bilingual_toggle(tmp_path: Path) -> N
                     edge_proc.kill()
             server.should_exit = True
             thread.join(timeout=5.0)
+
+
+def _run_vcore(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "vortra_core.cli", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+
+
+def test_vcore_doctor_normal_json_and_config_diagnostics(tmp_path: Path) -> None:
+    """vcore doctor passes normal/--json/--config stem and fails cleanly with zh-TW + 0 traceback on bad inputs."""
+    # 1. Normal mode
+    proc_ok = _run_vcore("doctor")
+    assert proc_ok.returncode == 0, f"doctor failed: {proc_ok.stdout}\n{proc_ok.stderr}"
+    assert "Traceback" not in proc_ok.stdout and "Traceback" not in proc_ok.stderr
+    assert "[OK]" in proc_ok.stdout
+
+    # 2. JSON mode
+    proc_json = _run_vcore("doctor", "--json")
+    assert proc_json.returncode == 0, f"doctor --json failed: {proc_json.stderr}"
+    assert "Traceback" not in proc_json.stderr
+    parsed = json.loads(proc_json.stdout)
+    assert isinstance(parsed, dict)
+    raw_dump = json.dumps(parsed, ensure_ascii=False)
+    for required_check in ("python_env", "web_assets", "rag_data", "port"):
+        assert required_check in raw_dump, f"Missing check '{required_check}' in doctor --json output"
+
+    # 3. --data-dir + --config stem resolution (a4 -> a4.yaml)
+    cfg_dir = tmp_path / "configs"
+    _write_variant_yaml(cfg_dir / "a4.yaml", "a4_synthetic", 1.8)
+    proc_stem = _run_vcore("doctor", "--data-dir", str(tmp_path), "--config", "a4")
+    assert proc_stem.returncode == 0, f"doctor --config a4 failed: {proc_stem.stdout}\n{proc_stem.stderr}"
+    assert "Traceback" not in proc_stem.stdout and "Traceback" not in proc_stem.stderr
+    assert "[OK]" in proc_stem.stdout
+
+    # 4. Missing config -> non-zero, friendly zh-TW message, 0 traceback
+    proc_missing = _run_vcore("doctor", "--data-dir", str(tmp_path), "--config", "missing_cfg.yaml")
+    assert proc_missing.returncode != 0
+    combined_missing = proc_missing.stdout + "\n" + proc_missing.stderr
+    assert "Traceback" not in combined_missing
+    assert "[FAIL]" in combined_missing
+    assert any("\u4e00" <= ch <= "\u9fff" for ch in combined_missing), (
+        f"Expected friendly zh-TW error message for missing config, got: {combined_missing!r}"
+    )
+
+    # 5. Invalid config (cross-field violation + broken YAML) -> non-zero, friendly zh-TW, 0 traceback
+    import yaml
+
+    bad_cross = yaml.safe_load(FIXTURE_YAML.read_text(encoding="utf-8"))
+    bad_cross["mission"]["v_cruise_ms"] = bad_cross["mission"]["v_stall_req_ms"] - 1.0
+    (cfg_dir / "bad_cross.yaml").write_text(yaml.safe_dump(bad_cross, sort_keys=False), encoding="utf-8")
+    proc_bad_cross = _run_vcore("doctor", "--data-dir", str(tmp_path), "--config", "bad_cross.yaml")
+    assert proc_bad_cross.returncode != 0
+    combined_bad = proc_bad_cross.stdout + "\n" + proc_bad_cross.stderr
+    assert "Traceback" not in combined_bad
+    assert "[FAIL]" in combined_bad
+    assert any("\u4e00" <= ch <= "\u9fff" for ch in combined_bad)
+
+    (cfg_dir / "broken.yaml").write_text("mission: [unclosed\n", encoding="utf-8")
+    proc_broken = _run_vcore("doctor", "--data-dir", str(tmp_path), "--config", "broken.yaml")
+    assert proc_broken.returncode != 0
+    combined_broken = proc_broken.stdout + "\n" + proc_broken.stderr
+    assert "Traceback" not in combined_broken
+    assert "[FAIL]" in combined_broken
+    assert any("\u4e00" <= ch <= "\u9fff" for ch in combined_broken)
+
+    # 6. Non-existent --data-dir -> non-zero, friendly zh-TW, 0 traceback
+    proc_nodir = _run_vcore("doctor", "--data-dir", str(tmp_path / "no_such_dir"))
+    assert proc_nodir.returncode != 0
+    combined_nodir = proc_nodir.stdout + "\n" + proc_nodir.stderr
+    assert "Traceback" not in combined_nodir
+    assert "[FAIL]" in combined_nodir
+    assert any("\u4e00" <= ch <= "\u9fff" for ch in combined_nodir)
+
+
+def test_launch_workbench_bat_offline_flags_and_ip_hygiene() -> None:
+    """launch_workbench.bat exists, sets UTF-8 chcp 65001, uses --no-sync --offline, and has 0 forbidden tokens."""
+    from test_compliance import _resolve_forbidden_tokens_file
+
+    repo_root = Path(__file__).resolve().parent.parent
+    bat_path = repo_root / "launch_workbench.bat"
+    assert bat_path.exists(), f"Missing {bat_path}"
+
+    txt = bat_path.read_text(encoding="utf-8")
+    low = txt.lower()
+    assert "chcp 65001" in low
+    assert "--no-sync" in low and "--offline" in low
+    assert "doctor" in low and "serve" in low
+
+    # Public repo hygiene check
+    for label, needle in {
+        "private_data_repo": "-".join(("pair", "uav", "data")),
+        "local_drive_win": ":\\".join(("a", "gemini")),
+        "local_drive_posix": ":/".join(("a", "gemini")),
+        "hex_decoder": ".".join(("bytes", "fromhex")),
+    }.items():
+        assert needle not in low, f"launch_workbench.bat leaked [{label}]"
+
+    tokens_file = _resolve_forbidden_tokens_file()
+    if tokens_file is not None and tokens_file.exists():
+        raw_tokens = json.loads(tokens_file.read_text(encoding="utf-8"))
+        for label, tok in raw_tokens.items():
+            assert str(tok).lower() not in low, f"launch_workbench.bat matched forbidden token [{label}]"
+

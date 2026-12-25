@@ -142,6 +142,52 @@
             </div>
           </div>
 
+          <div class="accordion" data-group="airfoil">
+            <button type="button" class="accordion-trigger">
+              <span data-i18n="grpAirfoil">翼型與氣動係數 Airfoil</span>
+              <svg class="chev" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6l4 4 4-4" /></svg>
+            </button>
+            <div class="accordion-body">
+              <div class="field span-2" data-search="airfoil preset 翼型 預設">
+                <label for="airfoilPresetSelect"><span data-i18n="lblAirfoilPreset">翼型預設庫</span></label>
+                <select id="airfoilPresetSelect" aria-label="Airfoil Preset"></select>
+              </div>
+              <div class="field span-2" data-search="airfoil name 翼型 名稱">
+                <label for="inAirfoilName"><span data-i18n="lblAirfoilName">翼型名稱</span></label>
+                <input id="inAirfoilName" type="text" class="mono" data-bind="airfoil.name" />
+              </div>
+              <div id="airfoilLabelHint" class="preset-hint span-2" hidden></div>
+              <div id="airfoilPresetDiff" class="preset-diff span-2" hidden>
+                <div class="preset-diff-title" data-i18n="presetDiffTitle">套用前變更預覽（Before → After）</div>
+                <div id="airfoilPresetDiffBody" class="table-wrap"></div>
+                <div class="preset-diff-actions">
+                  <button id="cancelAirfoilPresetBtn" type="button" class="ghost" data-i18n="btnCancel">取消</button>
+                  <button id="applyAirfoilPresetBtn" type="button" class="primary" data-i18n="btnConfirmApply">確認套用</button>
+                </div>
+              </div>
+              <div class="field" data-search="airfoil tc thickness 厚度比">
+                <label for="inAirfoilTc"><span data-i18n="lblAirfoilTc">厚度比 t/c</span><span class="field-unit">%</span></label>
+                <input id="inAirfoilTc" type="number" step="0.5" min="1" max="40" data-bind="airfoil.thickness_ratio" data-scale="100" />
+              </div>
+              <div class="field" data-search="airfoil xc max_thickness 最大厚度位置">
+                <label for="inAirfoilXc"><span data-i18n="lblAirfoilXc">最大厚位置 x/c</span><span class="field-unit">-</span></label>
+                <input id="inAirfoilXc" type="number" step="0.01" min="0.05" max="0.8" data-bind="airfoil.max_thickness_xc" />
+              </div>
+              <div class="field" data-search="airfoil cl_max 2d 升力">
+                <label for="inAirfoilClMax"><span data-i18n="lblAirfoilClMax">2D Cl_max</span><span class="field-unit">-</span></label>
+                <input id="inAirfoilClMax" type="number" step="0.05" min="0.2" max="3.5" data-bind="airfoil.cl_max_2d" />
+              </div>
+              <div class="field" data-search="airfoil cm0 力矩">
+                <label for="inAirfoilCm0"><span data-i18n="lblAirfoilCm0">零升力矩 Cm0</span><span class="field-unit">-</span></label>
+                <input id="inAirfoilCm0" type="number" step="0.005" data-bind="airfoil.cm0" />
+              </div>
+              <div class="field span-2" data-search="airfoil alpha_0l 零升攻角">
+                <label for="inAirfoilAlpha0l"><span data-i18n="lblAirfoilAlpha0l">零升攻角 α_0L</span><span class="field-unit">deg</span></label>
+                <input id="inAirfoilAlpha0l" type="number" step="0.2" data-bind="airfoil.alpha_0l_deg" />
+              </div>
+            </div>
+          </div>
+
           <div class="accordion" data-group="env">
             <button type="button" class="accordion-trigger">
               <span data-i18n="grpEnv">任務與環境 Environment</span>
@@ -173,6 +219,18 @@
               <svg class="chev" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6l4 4 4-4" /></svg>
             </button>
             <div class="accordion-body">
+              <div class="field span-2" data-search="battery preset lipo liion 電池 串數 預設">
+                <label for="batteryPresetSelect"><span data-i18n="lblBatteryPreset">電池串數預設（僅更新電壓）</span></label>
+                <select id="batteryPresetSelect" aria-label="Battery Preset"></select>
+              </div>
+              <div id="batteryPresetDiff" class="preset-diff span-2" hidden>
+                <div class="preset-diff-title" data-i18n="presetDiffTitle">套用前變更預覽（Before → After）</div>
+                <div id="batteryPresetDiffBody" class="table-wrap"></div>
+                <div class="preset-diff-actions">
+                  <button id="cancelBatteryPresetBtn" type="button" class="ghost" data-i18n="btnCancel">取消</button>
+                  <button id="applyBatteryPresetBtn" type="button" class="primary" data-i18n="btnConfirmApply">確認套用</button>
+                </div>
+              </div>
               <div class="field" data-search="battery cap capacity 電池 容量 ah">
                 <label for="inCapAh"><span data-i18n="lblCapAh">電池容量</span><span class="field-unit">Ah</span></label>
                 <input id="inCapAh" type="number" step="0.5" min="0.5" data-bind="battery.capacity_ah" />
@@ -346,8 +404,14 @@
               </div>
               <div class="chart-canvas-wrap"><canvas id="paretoChart"></canvas></div>
               <div id="paretoPreviewBar" class="pareto-preview-bar" hidden>
-                <span id="paretoPreviewText" class="mono"></span>
-                <button id="applyParetoBtn" type="button" class="primary" data-i18n="btnApplyPareto">套用此組態</button>
+                <div class="pareto-preview-head">
+                  <span id="paretoPreviewText" class="mono"></span>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <button id="cancelParetoBtn" type="button" class="ghost" data-i18n="btnCancel">取消</button>
+                    <button id="applyParetoBtn" type="button" class="primary" data-i18n="btnApplyPareto">確認套用</button>
+                  </div>
+                </div>
+                <div id="paretoPreviewDiff" class="table-wrap"></div>
               </div>
               <div id="paretoMeta" class="chart-meta mono" data-i18n="paretoHint">點擊任一前沿散點以預覽並套用設計變數</div>
             </div>

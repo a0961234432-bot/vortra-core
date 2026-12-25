@@ -160,6 +160,12 @@ def default_design_variables(spec: AircraftSpec) -> list[DesignVariableSpec]:
     ar = spec.wing.aspect_ratio
     lam = spec.wing.taper_ratio
     vcr = spec.mission.v_cruise_ms
+    v_stall_req = spec.mission.v_stall_req_ms
+    stall_floor = (
+        v_stall_req * 1.02
+        if v_stall_req * 1.02 < vcr
+        else 0.5 * (v_stall_req + vcr)
+    )
     rib = spec.wing.rib_spacing_m
     spar_od_mm = spec.structure.spar_od_m * 1000.0
     min_od_mm = max(8.0, 2.5 * spec.structure.spar_thickness_m * 1000.0)
@@ -168,25 +174,45 @@ def default_design_variables(spec: AircraftSpec) -> list[DesignVariableSpec]:
     vh = spec.tail.volume_h
 
     return [
-        DesignVariableSpec(name="span_m", low=max(0.8, 0.75 * b), high=min(4.0, 1.35 * b)),
-        DesignVariableSpec(name="aspect_ratio", low=max(3.5, 0.75 * ar), high=min(10.0, 1.40 * ar)),
-        DesignVariableSpec(name="taper_ratio", low=max(0.40, lam - 0.20), high=min(1.0, lam + 0.20)),
-        DesignVariableSpec(name="v_cruise_ms", low=max(13.0, 0.75 * vcr), high=min(30.0, 1.30 * vcr)),
-        DesignVariableSpec(name="rib_spacing_m", low=max(0.06, 0.50 * rib), high=min(0.25, 1.50 * rib)),
+        DesignVariableSpec(
+            name="span_m",
+            low=min(b, max(0.8, 0.75 * b)),
+            high=max(b, min(4.0, 1.35 * b)),
+        ),
+        DesignVariableSpec(
+            name="aspect_ratio",
+            low=min(ar, max(3.5, 0.75 * ar)),
+            high=max(ar, min(10.0, 1.40 * ar)),
+        ),
+        DesignVariableSpec(
+            name="taper_ratio",
+            low=min(lam, max(0.40, lam - 0.20)),
+            high=max(lam, min(1.0, lam + 0.20)),
+        ),
+        DesignVariableSpec(
+            name="v_cruise_ms",
+            low=min(vcr, max(13.0, 0.75 * vcr, stall_floor)),
+            high=max(vcr, min(30.0, 1.30 * vcr)),
+        ),
+        DesignVariableSpec(
+            name="rib_spacing_m",
+            low=min(rib, max(0.06, 0.50 * rib)),
+            high=max(rib, min(0.25, 1.50 * rib)),
+        ),
         DesignVariableSpec(
             name="spar_od_mm",
-            low=max(min_od_mm, 0.75 * spar_od_mm),
-            high=max(min_od_mm + 4.0, 1.60 * spar_od_mm),
+            low=min(spar_od_mm, max(min_od_mm, 0.75 * spar_od_mm)),
+            high=max(spar_od_mm, max(min_od_mm + 4.0, 1.60 * spar_od_mm)),
         ),
         DesignVariableSpec(
             name="boom_od_mm",
-            low=max(min_boom_mm, 0.75 * boom_od_mm),
-            high=max(min_boom_mm + 4.0, 1.75 * boom_od_mm),
+            low=min(boom_od_mm, max(min_boom_mm, 0.75 * boom_od_mm)),
+            high=max(boom_od_mm, max(min_boom_mm + 4.0, 1.75 * boom_od_mm)),
         ),
         DesignVariableSpec(
             name="volume_h",
-            low=max(0.25, 0.65 * vh),
-            high=min(0.80, 1.35 * vh),
+            low=min(vh, max(0.25, 0.65 * vh)),
+            high=max(vh, min(0.80, 1.35 * vh)),
         ),
     ]
 
@@ -597,13 +623,21 @@ def run_pareto_nsga2(
 
     def _make_candidate(idx: int) -> ParetoCandidate:
         dvars = {v.name: float(pop_x[idx, j]) for j, v in enumerate(vars_spec)}
-        objs_val = {o.kpi: float(batch_res[o.kpi][idx]) for o in objs_spec}
+        objs_val = {
+            o.kpi: (
+                float(batch_res[o.kpi][idx])
+                if math.isfinite(float(batch_res[o.kpi][idx]))
+                else 0.0
+            )
+            for o in objs_spec
+        }
         kpis_out: dict[str, float] = {}
         for k, v in batch_res.items():
             if k == "voltage_collapse":
                 kpis_out[k] = 1.0 if bool(v[idx]) else 0.0
             else:
-                kpis_out[k] = float(v[idx])
+                fv = float(v[idx])
+                kpis_out[k] = fv if math.isfinite(fv) else 0.0
         violated = [cname for cname in _HARD_CONSTRAINT_NAMES if viol_map[cname][idx] > 0.0]
         cd = float(crowd[idx]) if math.isfinite(float(crowd[idx])) else 1e9
         return ParetoCandidate(

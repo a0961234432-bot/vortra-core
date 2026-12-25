@@ -96,16 +96,24 @@ def export_html(
         if k in samples_dict
     }
 
+    def _finite_or(val: Any, fallback: float) -> float:
+        try:
+            f = float(val)
+        except (TypeError, ValueError):
+            return fallback
+        return f if math.isfinite(f) else fallback
+
+    fuse_len = _finite_or(spec.fuselage.length_m, 1.1)
     planform_meta = {
-        "span_m": float(spec.wing.span_m),
-        "taper_ratio": float(spec.wing.taper_ratio),
-        "sweep_qc_deg": float(spec.wing.sweep_qc_deg),
-        "fuse_len_m": float(spec.fuselage.length_m),
-        "fuse_w_m": float(spec.fuselage.width_m),
-        "x_w_root_qc_m": float(spec.fuselage.x_w_root_qc_m) if spec.fuselage.x_w_root_qc_m is not None else float(spec.fuselage.length_m * 0.32),
-        "arm_h_m": float(spec.tail.arm_h_m),
-        "ar_h": float(spec.tail.ar_h),
-        "x_spar_m": float(spec.wing.x_spar_m),
+        "span_m": _finite_or(spec.wing.span_m, 1.8),
+        "taper_ratio": _finite_or(spec.wing.taper_ratio, 0.7),
+        "sweep_qc_deg": _finite_or(spec.wing.sweep_qc_deg, 0.0),
+        "fuse_len_m": fuse_len,
+        "fuse_w_m": _finite_or(spec.fuselage.width_m, 0.14),
+        "x_w_root_qc_m": _finite_or(spec.fuselage.x_w_root_qc_m, fuse_len * 0.32),
+        "arm_h_m": _finite_or(spec.tail.arm_h_m, 0.65),
+        "ar_h": _finite_or(spec.tail.ar_h, 4.0),
+        "x_spar_m": _finite_or(spec.wing.x_spar_m, fuse_len * 0.32),
     }
 
     payload = _sanitize_json(
@@ -455,6 +463,16 @@ const VORTRA_DATA = {json_blob};
   function cssVar(name) {{
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
   }}
+  function numOr(v, fallback) {{
+    if (v === null || v === undefined || v === "") return fallback;
+    const n = typeof v === "number" ? v : Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  }}
+  function fmtNum(v, digits = 2, fallback = "N/A") {{
+    if (v === null || v === undefined || v === "") return fallback;
+    const n = typeof v === "number" ? v : Number(v);
+    return Number.isFinite(n) ? n.toFixed(digits) : fallback;
+  }}
   const I18N = {{
     "zh-TW": {{
       reportPrefix: "vortra-core 離線稽核報告：",
@@ -508,24 +526,30 @@ const VORTRA_DATA = {json_blob};
       if (d[k] !== undefined) el.textContent = d[k];
     }});
     document.getElementById("overallBadge").innerHTML = `<span class="badge ${{passed ? (hasWarn ? "warn" : "pass") : "fail"}}">${{escapeHtml(passed ? d.passBadge : d.failBadge)}} | ${{escapeHtml(d.caliberLbl)}}: ${{escapeHtml(b.caliber)}}</span>`;
+    const mcRate = VORTRA_DATA.mc_summary && Number.isFinite(Number(VORTRA_DATA.mc_summary.redline_pass_rate))
+      ? (Number(VORTRA_DATA.mc_summary.redline_pass_rate) * 100).toFixed(1) + " %"
+      : "N/A";
+    const smVal = b.stability && Number.isFinite(Number(b.stability.sm_c1))
+      ? (Number(b.stability.sm_c1) * 100).toFixed(2) + " %"
+      : "N/A";
     const kpis = [
-      [d.kOew, b.mass.oew_kg.toFixed(3) + " kg"],
-      [d.kWact, b.mass.w_act_kg.toFixed(3) + " kg"],
-      [d.kVs, b.aerodynamics.v_stall_ms.toFixed(2) + " m/s"],
-      [d.kLd, b.aerodynamics.l_over_d.toFixed(2)],
-      [d.kSm, (b.stability.sm_c1 * 100).toFixed(2) + " %"],
-      [d.kTreal, b.propulsion.t_real_min.toFixed(1) + " min"],
-      [d.kSfSpar, b.structures.sf_spar.toFixed(2)],
-      [d.kSfSkin90, b.structures.sf_skin_90.toFixed(2)],
-      [d.kTaint, b.taint_pct != null ? b.taint_pct.toFixed(1) + " %" : "N/A"],
-      [d.kMcPass, (VORTRA_DATA.mc_summary.redline_pass_rate * 100).toFixed(1) + " %"]
+      [d.kOew, fmtNum(b.mass?.oew_kg, 3) + " kg"],
+      [d.kWact, fmtNum(b.mass?.w_act_kg, 3) + " kg"],
+      [d.kVs, fmtNum(b.aerodynamics?.v_stall_ms, 2) + " m/s"],
+      [d.kLd, fmtNum(b.aerodynamics?.l_over_d, 2)],
+      [d.kSm, smVal],
+      [d.kTreal, fmtNum(b.propulsion?.t_real_min, 1) + " min"],
+      [d.kSfSpar, fmtNum(b.structures?.sf_spar, 2)],
+      [d.kSfSkin90, fmtNum(b.structures?.sf_skin_90, 2)],
+      [d.kTaint, b.taint_pct != null && Number.isFinite(Number(b.taint_pct)) ? Number(b.taint_pct).toFixed(1) + " %" : "N/A"],
+      [d.kMcPass, mcRate]
     ];
     document.getElementById("kpiCards").innerHTML = kpis.map(([lbl, val]) => `<div class="card"><div class="label">${{escapeHtml(lbl)}}</div><div class="val">${{escapeHtml(val)}}</div></div>`).join("");
   }}
 
   function renderPlanform() {{
-    const pf = VORTRA_DATA.planform;
-    const g = b.geometry;
+    const pf = VORTRA_DATA.planform || {{}};
+    const g = b.geometry || {{}};
     const svg = document.getElementById("planformSvg");
     const cAccent = cssVar("--accent-primary");
     const cInfo = cssVar("--status-info");
@@ -536,28 +560,45 @@ const VORTRA_DATA = {json_blob};
     const cElev = cssVar("--bg-elevated");
     const cBorder = cssVar("--border-strong");
 
-    const sweepRad = pf.sweep_qc_deg * Math.PI / 180;
-    const bHRaw = Math.sqrt(Math.max(0.01, g.s_h_m2 * pf.ar_h));
-    const cHRaw = g.s_h_m2 / Math.max(0.1, bHRaw);
-    const maxExtentX = Math.max(pf.fuse_len_m, pf.x_w_root_qc_m + pf.arm_h_m + cHRaw * 0.75);
-    const scale = Math.min(440 / Math.max(0.8, maxExtentX), 84 / Math.max(0.5, pf.span_m * 0.5));
+    const spanM = Math.max(0.2, numOr(pf.span_m, 1.8));
+    const taper = Math.max(0.1, Math.min(1.0, numOr(pf.taper_ratio, 0.7)));
+    const sweepDeg = Math.max(-60, Math.min(60, numOr(pf.sweep_qc_deg, 0)));
+    const sweepRad = sweepDeg * Math.PI / 180;
+    const fuseLenM = Math.max(0.3, numOr(pf.fuse_len_m, 1.1));
+    const fuseWM = Math.max(0.04, numOr(pf.fuse_w_m, 0.14));
+    const xRootQcM = numOr(pf.x_w_root_qc_m, fuseLenM * 0.32);
+    const armHM = Math.max(0.1, numOr(pf.arm_h_m, 0.65));
+    const arH = Math.max(1.0, numOr(pf.ar_h, 4.0));
+    const xSparM = numOr(pf.x_spar_m, xRootQcM);
+
+    const sHM2 = Math.max(0.005, numOr(g.s_h_m2, 0.12));
+    const cRM = Math.max(0.05, numOr(g.c_r_m, 0.3));
+    const cTM = Math.max(0.02, numOr(g.c_t_m, cRM * taper));
+    const macM = Math.max(0.05, numOr(g.mac_m, 0.3));
+    const cgC1Mm = numOr(b.mass?.cg_c1_mm, fuseLenM * 350);
+    const smC1 = numOr(b.stability?.sm_c1, 0.0);
+
+    const bHRaw = Math.sqrt(Math.max(0.01, sHM2 * arH));
+    const cHRaw = sHM2 / Math.max(0.1, bHRaw);
+    const maxExtentX = Math.max(fuseLenM, xRootQcM + armHM + cHRaw * 0.75);
+    const scale = Math.max(1e-3, Math.min(440 / Math.max(0.8, maxExtentX), 84 / Math.max(0.5, spanM * 0.5)));
     const cx0 = (640 - maxExtentX * scale) * 0.5;
     const cy = 112;
-    const fLen = pf.fuse_len_m * scale;
-    const fWid = Math.max(13, pf.fuse_w_m * scale * 1.15);
-    const xRootQc = cx0 + pf.x_w_root_qc_m * scale;
-    const xLeRoot = xRootQc - 0.25 * g.c_r_m * scale;
-    const xTeRoot = xRootQc + 0.75 * g.c_r_m * scale;
-    const halfB = pf.span_m * 0.5 * scale;
+    const fLen = fuseLenM * scale;
+    const fWid = Math.max(13, fuseWM * scale * 1.15);
+    const xRootQc = cx0 + xRootQcM * scale;
+    const xLeRoot = xRootQc - 0.25 * cRM * scale;
+    const xTeRoot = xRootQc + 0.75 * cRM * scale;
+    const halfB = spanM * 0.5 * scale;
     const xTipQc = xRootQc + halfB * Math.tan(sweepRad);
-    const xLeTip = xTipQc - 0.25 * g.c_t_m * scale;
-    const xTeTip = xTipQc + 0.75 * g.c_t_m * scale;
-    const xTailQc = xRootQc + pf.arm_h_m * scale;
+    const xLeTip = xTipQc - 0.25 * cTM * scale;
+    const xTeTip = xTipQc + 0.75 * cTM * scale;
+    const xTailQc = xRootQc + armHM * scale;
     const bH = bHRaw * scale;
     const cH = cHRaw * scale;
-    const xSpar = cx0 + pf.x_spar_m * scale;
-    const xCg = Math.max(cx0 + 12, Math.min(cx0 + fLen - 12, cx0 + (b.mass.cg_c1_mm / 1000) * scale));
-    const xNp = Math.max(cx0 + 12, Math.min(cx0 + fLen - 12, xCg + b.stability.sm_c1 * g.mac_m * scale));
+    const xSpar = cx0 + xSparM * scale;
+    const xCg = Math.max(cx0 + 12, Math.min(cx0 + fLen - 12, cx0 + (cgC1Mm / 1000) * scale));
+    const xNp = Math.max(cx0 + 12, Math.min(cx0 + fLen - 12, xCg + smC1 * macM * scale));
 
     const wingPath = `M ${{xLeRoot}} ${{cy - fWid * 0.35}} L ${{xLeTip}} ${{cy - halfB}} L ${{xTeTip}} ${{cy - halfB}} L ${{xTeRoot}} ${{cy - fWid * 0.35}} L ${{xTeRoot}} ${{cy + fWid * 0.35}} L ${{xTeTip}} ${{cy + halfB}} L ${{xLeTip}} ${{cy + halfB}} L ${{xLeRoot}} ${{cy + fWid * 0.35}} Z`;
     const fusePath = `M ${{cx0}} ${{cy - fWid * 0.35}} Q ${{cx0 - 14}} ${{cy}} ${{cx0}} ${{cy + fWid * 0.35}} L ${{cx0 + fLen * 0.55}} ${{cy + fWid * 0.5}} L ${{cx0 + fLen}} ${{cy + fWid * 0.16}} L ${{cx0 + fLen}} ${{cy - fWid * 0.16}} L ${{cx0 + fLen * 0.55}} ${{cy - fWid * 0.5}} Z`;
@@ -574,9 +615,10 @@ const VORTRA_DATA = {json_blob};
       <text x="${{xCg - 10}}" y="${{cy - 14}}" text-anchor="end" fill="${{cOk}}" font-size="10" font-weight="700" font-family="JetBrains Mono, Consolas, monospace">CG</text>
       <polygon points="${{xNp}},${{cy - 5}} ${{xNp + 4.5}},${{cy + 4}} ${{xNp - 4.5}},${{cy + 4}}" fill="${{cWarn}}" stroke="${{cText}}" stroke-width="1" />
       <text x="${{xNp + 10}}" y="${{cy + 20}}" text-anchor="start" fill="${{cWarn}}" font-size="10" font-weight="700" font-family="JetBrains Mono, Consolas, monospace">NP</text>
-      <text x="16" y="18" fill="${{cMuted}}" font-size="10" font-family="JetBrains Mono, Consolas, monospace">S=${{g.s_w_m2.toFixed(3)}} m² · MAC=${{g.mac_m.toFixed(3)}} m</text>
+      <text x="16" y="18" fill="${{cMuted}}" font-size="10" font-family="JetBrains Mono, Consolas, monospace">S=${{fmtNum(g.s_w_m2, 3)}} m² · MAC=${{fmtNum(g.mac_m, 3)}} m</text>
     `;
-    document.getElementById("smSummary").textContent = `CG=${{b.mass.cg_c1_mm.toFixed(1)}} mm · SM_C1=${{(b.stability.sm_c1 * 100).toFixed(1)}}%`;
+    const smPctText = Number.isFinite(Number(b.stability?.sm_c1)) ? (Number(b.stability.sm_c1) * 100).toFixed(1) + "%" : "N/A";
+    document.getElementById("smSummary").textContent = `CG=${{fmtNum(b.mass?.cg_c1_mm, 1)}} mm · SM_C1=${{smPctText}}`;
   }}
 
   function prepareCanvas(id) {{
@@ -595,9 +637,15 @@ const VORTRA_DATA = {json_blob};
     return {{ ctx, w, h }};
   }}
 
-  function drawAxes(ctx, w, h, pad, xLabel, yLabel, xMin, xMax, yMin, yMax) {{
+  function drawAxes(ctx, w, h, pad, xLabel, yLabel, xMinIn, xMaxIn, yMinIn, yMaxIn) {{
     const plotW = Math.max(10, w - pad.l - pad.r);
     const plotH = Math.max(10, h - pad.t - pad.b);
+    let xMin = Number.isFinite(xMinIn) ? xMinIn : 0;
+    let xMax = Number.isFinite(xMaxIn) ? xMaxIn : xMin + 1;
+    if (xMax <= xMin) xMax = xMin + 1;
+    let yMin = Number.isFinite(yMinIn) ? yMinIn : 0;
+    let yMax = Number.isFinite(yMaxIn) ? yMaxIn : yMin + 1;
+    if (yMax <= yMin) yMax = yMin + 1;
     ctx.font = '10px "JetBrains Mono", Consolas, monospace';
     ctx.strokeStyle = cssVar("--border-subtle");
     ctx.lineWidth = 1;
@@ -608,8 +656,8 @@ const VORTRA_DATA = {json_blob};
       ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, h - pad.b); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(w - pad.r, gy); ctx.stroke();
       ctx.fillStyle = cssVar("--text-muted");
-      ctx.textAlign = "center"; ctx.fillText((xMin + (xMax - xMin) * f).toFixed(1), gx, h - pad.b + 13);
-      ctx.textAlign = "right"; ctx.fillText((yMin + (yMax - yMin) * f).toFixed(1), pad.l - 5, gy + 3);
+      ctx.textAlign = "center"; ctx.fillText(fmtNum(xMin + (xMax - xMin) * f, 1, "0.0"), gx, h - pad.b + 13);
+      ctx.textAlign = "right"; ctx.fillText(fmtNum(yMin + (yMax - yMin) * f, 1, "0.0"), pad.l - 5, gy + 3);
     }}
     ctx.strokeStyle = cssVar("--border-strong");
     ctx.strokeRect(pad.l, pad.t, plotW, plotH);
@@ -622,6 +670,13 @@ const VORTRA_DATA = {json_blob};
       invX: (px) => xMin + ((px - pad.l) / Math.max(1, plotW)) * (xMax - xMin),
       plotW, plotH
     }};
+  }}
+
+  function drawEmptyPlaceholder(ctx, w, h, msg) {{
+    ctx.fillStyle = cssVar("--text-muted");
+    ctx.font = '12px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.textAlign = "center";
+    ctx.fillText(msg, w / 2, h / 2);
   }}
 
   function bindHover(id) {{
@@ -648,12 +703,15 @@ const VORTRA_DATA = {json_blob};
   // 1. V-n Chart
   chartDraws.vnChart = (mx, my) => {{
     const {{ ctx, w, h }} = prepareCanvas("vnChart");
-    const pts = b.loads.vn_points || [];
-    if (!pts.length) return null;
+    const pts = (b.loads?.vn_points || []).filter(p => p && Number.isFinite(p.v_eas_ms) && Number.isFinite(p.n_limit_pos) && Number.isFinite(p.n_limit_neg) && Number.isFinite(p.n_ult_pos) && Number.isFinite(p.n_ult_neg));
+    if (!pts.length) {{
+      drawEmptyPlaceholder(ctx, w, h, "無有限 V-n 資料 / No finite V-n data");
+      return null;
+    }}
     const pad = {{ l: 44, r: 16, t: 18, b: 30 }};
     const xs = pts.map(p => p.v_eas_ms);
     const ys = pts.flatMap(p => [p.n_ult_pos, p.n_ult_neg, p.n_limit_pos, p.n_limit_neg]);
-    const ax = drawAxes(ctx, w, h, pad, "V_EAS (m/s)", "n (G)", 0, Math.max(...xs) * 1.08, Math.min(...ys) * 1.15, Math.max(...ys) * 1.15);
+    const ax = drawAxes(ctx, w, h, pad, "V_EAS (m/s)", "n (G)", 0, Math.max(1, ...xs) * 1.08, Math.min(-1, ...ys) * 1.15, Math.max(1, ...ys) * 1.15);
     const drawLine = (key, color, dash) => {{
       ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash); ctx.beginPath();
       pts.forEach((p, idx) => {{
@@ -672,7 +730,7 @@ const VORTRA_DATA = {json_blob};
       pts.forEach(p => {{ const d = Math.abs(p.v_eas_ms - vH); if (d < bd) {{ bd = d; best = p; }} }});
       ctx.strokeStyle = cssVar("--text-primary"); ctx.globalAlpha = 0.3;
       ctx.beginPath(); ctx.moveTo(ax.mapX(best.v_eas_ms), pad.t); ctx.lineTo(ax.mapX(best.v_eas_ms), h - pad.b); ctx.stroke(); ctx.globalAlpha = 1;
-      return `<strong>${{escapeHtml(best.label)}} · V=${{best.v_eas_ms.toFixed(1)}} m/s</strong><br/>Limit: +${{best.n_limit_pos.toFixed(2)}} / ${{best.n_limit_neg.toFixed(2)}} G`;
+      return `<strong>${{escapeHtml(best.label)}} · V=${{fmtNum(best.v_eas_ms, 1)}} m/s</strong><br/>Limit: +${{fmtNum(best.n_limit_pos, 2)}} / ${{fmtNum(best.n_limit_neg, 2)}} G`;
     }}
     return null;
   }};
@@ -681,34 +739,46 @@ const VORTRA_DATA = {json_blob};
   chartDraws.twWsChart = (mx, my) => {{
     const {{ ctx, w, h }} = prepareCanvas("twWsChart");
     const cd = VORTRA_DATA.constraints;
-    const xs = cd.ws_grid_pa || [];
-    if (!xs.length) return null;
+    const xsRaw = (cd && cd.ws_grid_pa) || [];
+    const xs = xsRaw.filter(Number.isFinite);
+    if (!xs.length || !cd || !cd.curves) {{
+      drawEmptyPlaceholder(ctx, w, h, "無有限約束圖資料 / No finite constraints");
+      return null;
+    }}
     const pad = {{ l: 44, r: 16, t: 18, b: 30 }};
-    const allY = [...cd.curves.cruise, ...cd.curves.climb, ...cd.curves.turn, ...cd.curves.takeoff_roll, cd.operating_point[1]];
-    const yMax = Math.min(1.5, Math.max(...allY) * 1.15);
-    const ax = drawAxes(ctx, w, h, pad, "W/S (Pa)", "T/W", Math.min(...xs), Math.max(...xs), 0, yMax);
+    const allY = [...(cd.curves.cruise || []), ...(cd.curves.climb || []), ...(cd.curves.turn || []), ...(cd.curves.takeoff_roll || []), cd.operating_point ? cd.operating_point[1] : null].filter(Number.isFinite);
+    const yMax = Math.min(1.5, Math.max(0.2, ...allY) * 1.15);
+    const xMin = Math.min(...xs), xMax = Math.max(...xs);
+    const ax = drawAxes(ctx, w, h, pad, "W/S (Pa)", "T/W", xMin, xMax, 0, yMax);
     const palette = {{ cruise: cssVar("--status-info"), climb: cssVar("--status-ok"), turn: cssVar("--status-warn"), takeoff_roll: cssVar("--accent-primary") }};
     for (const [name, arr] of Object.entries(cd.curves)) {{
+      if (!Array.isArray(arr)) continue;
       ctx.strokeStyle = palette[name] || cssVar("--text-primary"); ctx.lineWidth = 2; ctx.beginPath();
-      xs.forEach((xv, i) => {{
-        const px = ax.mapX(xv), py = ax.mapY(Math.min(yMax, arr[i]));
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      let started = false;
+      xsRaw.forEach((xv, i) => {{
+        const yv = arr[i];
+        if (!Number.isFinite(xv) || !Number.isFinite(yv)) {{ started = false; return; }}
+        const px = ax.mapX(xv), py = ax.mapY(Math.min(yMax, Math.max(0, yv)));
+        if (!started) {{ ctx.moveTo(px, py); started = true; }} else ctx.lineTo(px, py);
       }});
       ctx.stroke();
     }}
-    if (cd.ws_stall_pa >= Math.min(...xs) && cd.ws_stall_pa <= Math.max(...xs)) {{
+    if (Number.isFinite(cd.ws_stall_pa) && cd.ws_stall_pa >= xMin && cd.ws_stall_pa <= xMax) {{
       const sx = ax.mapX(cd.ws_stall_pa);
       ctx.strokeStyle = cssVar("--status-danger"); ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.moveTo(sx, pad.t); ctx.lineTo(sx, h - pad.b); ctx.stroke(); ctx.setLineDash([]);
     }}
-    const [opWs, opTw] = cd.operating_point;
-    ctx.fillStyle = cssVar("--status-ok");
-    ctx.beginPath(); ctx.arc(ax.mapX(opWs), ax.mapY(Math.min(yMax, opTw)), 5, 0, Math.PI * 2); ctx.fill();
+    const opWs = cd.operating_point ? cd.operating_point[0] : null;
+    const opTw = cd.operating_point ? cd.operating_point[1] : null;
+    if (Number.isFinite(opWs) && Number.isFinite(opTw)) {{
+      ctx.fillStyle = cssVar("--status-ok");
+      ctx.beginPath(); ctx.arc(ax.mapX(opWs), ax.mapY(Math.min(yMax, Math.max(0, opTw))), 5, 0, Math.PI * 2); ctx.fill();
+    }}
     if (mx !== null && mx >= pad.l && mx <= w - pad.r && my >= pad.t && my <= h - pad.b) {{
       const wsH = ax.invX(mx);
       let idx = 0, bd = Infinity;
-      xs.forEach((xv, i) => {{ const d = Math.abs(xv - wsH); if (d < bd) {{ bd = d; idx = i; }} }});
-      return `<strong>W/S = ${{xs[idx].toFixed(1)}} Pa</strong><br/>cruise: ${{cd.curves.cruise[idx].toFixed(3)}} · climb: ${{cd.curves.climb[idx].toFixed(3)}}`;
+      xsRaw.forEach((xv, i) => {{ if (!Number.isFinite(xv)) return; const d = Math.abs(xv - wsH); if (d < bd) {{ bd = d; idx = i; }} }});
+      return `<strong>W/S = ${{fmtNum(xsRaw[idx], 1)}} Pa</strong><br/>cruise: ${{fmtNum(cd.curves.cruise?.[idx], 3)}} · climb: ${{fmtNum(cd.curves.climb?.[idx], 3)}}`;
     }}
     return null;
   }};
@@ -716,16 +786,27 @@ const VORTRA_DATA = {json_blob};
   // 3. Schrenk Chart
   chartDraws.schrenkChart = (mx, my) => {{
     const {{ ctx, w, h }} = prepareCanvas("schrenkChart");
-    const sch = b.loads.schrenk;
-    const ys = sch.y_stations_m || [];
-    if (!ys.length) return null;
+    const sch = b.loads?.schrenk;
+    const ysRaw = (sch && sch.y_stations_m) || [];
+    const ys = ysRaw.filter(Number.isFinite);
+    const finiteVals = [...((sch && sch.shear_n) || []), ...((sch && sch.moment_nm) || [])].filter(Number.isFinite);
+    if (!ys.length || !finiteVals.length) {{
+      drawEmptyPlaceholder(ctx, w, h, "無有限 Schrenk 資料 / No finite Schrenk data");
+      return null;
+    }}
     const pad = {{ l: 44, r: 16, t: 18, b: 30 }};
-    const ax = drawAxes(ctx, w, h, pad, "y (m)", "V (N) / M (N·m)", 0, Math.max(...ys), 0, Math.max(1, ...sch.shear_n, ...sch.moment_nm) * 1.1);
+    const yMin = Math.min(0, ...finiteVals);
+    const yMax = Math.max(1, ...finiteVals) * 1.1;
+    const ax = drawAxes(ctx, w, h, pad, "y (m)", "V (N) / M (N·m)", 0, Math.max(0.1, ...ys), yMin, yMax);
     const plotSeries = (arr, color) => {{
+      if (!Array.isArray(arr)) return;
       ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
-      ys.forEach((yv, i) => {{
-        const px = ax.mapX(yv), py = ax.mapY(arr[i]);
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      let started = false;
+      ysRaw.forEach((yv, i) => {{
+        const val = arr[i];
+        if (!Number.isFinite(yv) || !Number.isFinite(val)) {{ started = false; return; }}
+        const px = ax.mapX(yv), py = ax.mapY(val);
+        if (!started) {{ ctx.moveTo(px, py); started = true; }} else ctx.lineTo(px, py);
       }});
       ctx.stroke();
     }};
@@ -734,8 +815,8 @@ const VORTRA_DATA = {json_blob};
     if (mx !== null && mx >= pad.l && mx <= w - pad.r && my >= pad.t && my <= h - pad.b) {{
       const yH = ax.invX(mx);
       let idx = 0, bd = Infinity;
-      ys.forEach((yv, i) => {{ const d = Math.abs(yv - yH); if (d < bd) {{ bd = d; idx = i; }} }});
-      return `<strong>y = ${{ys[idx].toFixed(3)}} m</strong><br/>V: ${{sch.shear_n[idx].toFixed(2)}} N · M: ${{sch.moment_nm[idx].toFixed(2)}} N·m`;
+      ysRaw.forEach((yv, i) => {{ if (!Number.isFinite(yv)) return; const d = Math.abs(yv - yH); if (d < bd) {{ bd = d; idx = i; }} }});
+      return `<strong>y = ${{fmtNum(ysRaw[idx], 3)}} m</strong><br/>V: ${{fmtNum(sch.shear_n?.[idx], 2)}} N · M: ${{fmtNum(sch.moment_nm?.[idx], 2)}} N·m`;
     }}
     return null;
   }};
@@ -743,11 +824,16 @@ const VORTRA_DATA = {json_blob};
   // 4. Tornado Chart
   chartDraws.tornadoChart = (mx, my) => {{
     const {{ ctx, w, h }} = prepareCanvas("tornadoChart");
-    const bars = (VORTRA_DATA.tornado.bars || []).slice(0, 8);
-    if (!bars.length) return null;
-    const base = VORTRA_DATA.tornado.base_val;
+    const bars = (VORTRA_DATA.tornado?.bars || []).slice(0, 8);
+    const base = VORTRA_DATA.tornado?.base_val;
     const allV = bars.flatMap(r => [r.low_val, r.high_val, base]).filter(Number.isFinite);
-    const vMin = Math.min(...allV) * 0.985, vMax = Math.max(...allV) * 1.015;
+    if (!bars.length || allV.length === 0 || !Number.isFinite(base)) {{
+      drawEmptyPlaceholder(ctx, w, h, "無有限敏感度資料 / No finite sensitivity data");
+      return null;
+    }}
+    const rawMin = Math.min(...allV), rawMax = Math.max(...allV);
+    const padV = Math.max(1e-6, (rawMax - rawMin) * 0.05);
+    const vMin = rawMin - padV, vMax = rawMax + padV;
     const pad = {{ l: 120, r: 18, t: 18, b: 26 }};
     const plotW = Math.max(10, w - pad.l - pad.r);
     const mapX = (v) => pad.l + ((v - vMin) / Math.max(vMax - vMin, 1e-9)) * plotW;
@@ -757,30 +843,42 @@ const VORTRA_DATA = {json_blob};
     bars.forEach((bar, i) => {{
       const y = pad.t + i * rowH + 4;
       const bh = Math.max(8, rowH - 8);
-      const lx = mapX(bar.low_val), hx = mapX(bar.high_val);
-      ctx.fillStyle = cssVar("--status-danger"); ctx.fillRect(Math.min(lx, bx), y, Math.abs(bx - lx), bh);
-      ctx.fillStyle = cssVar("--status-ok"); ctx.fillRect(Math.min(hx, bx), y, Math.abs(bx - hx), bh);
+      if (Number.isFinite(bar.low_val)) {{
+        const lx = mapX(bar.low_val);
+        ctx.fillStyle = cssVar("--status-danger"); ctx.fillRect(Math.min(lx, bx), y, Math.abs(bx - lx), bh);
+      }}
+      if (Number.isFinite(bar.high_val)) {{
+        const hx = mapX(bar.high_val);
+        ctx.fillStyle = cssVar("--status-ok"); ctx.fillRect(Math.min(hx, bx), y, Math.abs(bx - hx), bh);
+      }}
       ctx.fillStyle = cssVar("--text-primary"); ctx.font = '10px "JetBrains Mono", Consolas, monospace'; ctx.textAlign = "right";
-      ctx.fillText(bar.parameter.slice(0, 16), pad.l - 6, y + bh * 0.72);
+      ctx.fillText(String(bar.parameter || "").slice(0, 16), pad.l - 6, y + bh * 0.72);
     }});
     if (mx !== null && my >= pad.t && my <= h - pad.b) {{
       const idx = Math.floor((my - pad.t) / rowH);
       const bar = bars[idx];
-      if (bar) return `<strong>${{escapeHtml(bar.parameter)}}</strong><br/>Low: ${{bar.low_val.toFixed(2)}} · High: ${{bar.high_val.toFixed(2)}}`;
+      if (bar) return `<strong>${{escapeHtml(bar.parameter)}}</strong><br/>Low: ${{fmtNum(bar.low_val, 2)}} · High: ${{fmtNum(bar.high_val, 2)}}`;
     }}
     return null;
   }};
 
   // 5. Pareto Chart
-  const par = VORTRA_DATA.pareto;
+  const par = VORTRA_DATA.pareto || {{ status: "INFEASIBLE", feasible_count: 0, pop_size: 0, frontier: [] }};
   document.getElementById("paretoStatus").textContent = `${{par.status}} (${{par.feasible_count}}/${{par.pop_size}})`;
   chartDraws.paretoChart = (mx, my) => {{
     const {{ ctx, w, h }} = prepareCanvas("paretoChart");
-    const pts = (par.frontier || []).filter(p => Number.isFinite(p.kpis.t_real_min));
-    if (!pts.length) return null;
+    const pts = (par.frontier || []).filter(p => p && p.kpis && Number.isFinite(p.kpis.t_real_min) && Number.isFinite(p.kpis.oew_kg));
+    if (!pts.length) {{
+      drawEmptyPlaceholder(ctx, w, h, "無有限前沿解 / No finite frontier points");
+      return null;
+    }}
     const xs = pts.map(p => p.kpis.oew_kg), ys = pts.map(p => p.kpis.t_real_min);
+    const xMinRaw = Math.min(...xs), xMaxRaw = Math.max(...xs);
+    const yMinRaw = Math.min(...ys), yMaxRaw = Math.max(...ys);
+    const xPad = Math.max(0.05, (xMaxRaw - xMinRaw) * 0.05);
+    const yPad = Math.max(0.5, (yMaxRaw - yMinRaw) * 0.05);
     const pad = {{ l: 44, r: 16, t: 18, b: 30 }};
-    const ax = drawAxes(ctx, w, h, pad, "OEW (kg)", "t_real (min)", Math.min(...xs) * 0.97, Math.max(...xs) * 1.03, Math.min(...ys) * 0.97, Math.max(...ys) * 1.03);
+    const ax = drawAxes(ctx, w, h, pad, "OEW (kg)", "t_real (min)", xMinRaw - xPad, xMaxRaw + xPad, yMinRaw - yPad, yMaxRaw + yPad);
     pts.forEach(p => {{
       ctx.fillStyle = p.feasible ? cssVar("--status-ok") : cssVar("--status-warn");
       ctx.beginPath(); ctx.arc(ax.mapX(p.kpis.oew_kg), ax.mapY(p.kpis.t_real_min), 4.8, 0, Math.PI * 2); ctx.fill();
@@ -791,7 +889,7 @@ const VORTRA_DATA = {json_blob};
         const d = Math.hypot(mx - ax.mapX(p.kpis.oew_kg), my - ax.mapY(p.kpis.t_real_min));
         if (d < bd) {{ bd = d; best = p; }}
       }});
-      if (best) return `<strong>OEW ${{best.kpis.oew_kg.toFixed(2)}} kg · t_real ${{best.kpis.t_real_min.toFixed(1)}} min</strong><br/>${{best.feasible ? "FEASIBLE" : "MIN-VIOLATION"}}`;
+      if (best) return `<strong>OEW ${{fmtNum(best.kpis.oew_kg, 2)}} kg · t_real ${{fmtNum(best.kpis.t_real_min, 1)}} min</strong><br/>${{best.feasible ? "FEASIBLE" : "MIN-VIOLATION"}}`;
     }}
     return null;
   }};
@@ -803,13 +901,18 @@ const VORTRA_DATA = {json_blob};
   chartDraws.mcChart = (mx, my) => {{
     const kpi = mcSel.value || histKeys[0];
     const {{ ctx, w, h }} = prepareCanvas("mcChart");
-    const hist = VORTRA_DATA.mc_histograms[kpi];
-    const stats = VORTRA_DATA.mc_summary.kpis[kpi];
-    if (!hist || !stats) return null;
+    const hist = VORTRA_DATA.mc_histograms?.[kpi];
+    const stats = VORTRA_DATA.mc_summary?.kpis?.[kpi];
+    const edges = (hist && hist.edges) || [];
+    const counts = (hist && hist.counts) || [];
+    if (!hist || !stats || edges.length < 2 || !counts.length || !edges.every(Number.isFinite)) {{
+      drawEmptyPlaceholder(ctx, w, h, "無有限蒙地卡羅資料 / No finite MC data");
+      return null;
+    }}
     const pad = {{ l: 44, r: 16, t: 18, b: 30 }};
-    const edges = hist.edges, counts = hist.counts;
-    const ax = drawAxes(ctx, w, h, pad, kpi, "Count", edges[0], edges[edges.length - 1], 0, Math.max(1, ...counts) * 1.15);
+    const ax = drawAxes(ctx, w, h, pad, kpi, "Count", edges[0], edges[edges.length - 1], 0, Math.max(1, ...counts.filter(Number.isFinite)) * 1.15);
     counts.forEach((c, i) => {{
+      if (!Number.isFinite(c)) return;
       const x0 = ax.mapX(edges[i]), x1 = ax.mapX(edges[i + 1]);
       ctx.fillStyle = cssVar("--accent-primary"); ctx.globalAlpha = 0.72;
       ctx.fillRect(x0 + 1, ax.mapY(c), Math.max(1, x1 - x0 - 2), ax.mapY(0) - ax.mapY(c));
@@ -826,7 +929,7 @@ const VORTRA_DATA = {json_blob};
     if (mx !== null && mx >= pad.l && mx <= w - pad.r && my >= pad.t && my <= h - pad.b) {{
       const xH = ax.invX(mx);
       const idx = counts.findIndex((_, i) => xH >= edges[i] && xH <= edges[i + 1]);
-      if (idx >= 0) return `<strong>[${{edges[idx].toFixed(2)}}, ${{edges[idx + 1].toFixed(2)}}]</strong><br/>Count: ${{counts[idx]}}`;
+      if (idx >= 0) return `<strong>[${{fmtNum(edges[idx], 2)}}, ${{fmtNum(edges[idx + 1], 2)}}]</strong><br/>Count: ${{counts[idx]}}`;
     }}
     return null;
   }};
@@ -837,31 +940,31 @@ const VORTRA_DATA = {json_blob};
   }}
 
   // Redlines & Matrix
-  const allChecks = [...b.redlines.hard_checks, ...b.redlines.diagnostic_checks];
+  const allChecks = [...(b.redlines?.hard_checks || []), ...(b.redlines?.diagnostic_checks || [])];
   document.querySelector("#redlineTable tbody").innerHTML = allChecks.map(c => {{
     const cls = c.status === "PASS" ? "pass" : (c.status === "WARN" ? "warn" : "fail");
     return `<tr>
       <td>${{escapeHtml(c.tier)}}</td>
       <td class="mono">${{escapeHtml(c.symbol)}}</td>
       <td>${{escapeHtml(c.name)}}</td>
-      <td class="mono">${{c.value.toFixed(4)}} ${{escapeHtml(c.unit)}}</td>
+      <td class="mono">${{fmtNum(c.value, 4)}} ${{escapeHtml(c.unit)}}</td>
       <td class="mono">${{escapeHtml(c.threshold)}}</td>
-      <td class="mono">${{c.margin.toFixed(4)}}</td>
+      <td class="mono">${{fmtNum(c.margin, 4)}}</td>
       <td><span class="badge ${{cls}}">${{escapeHtml(c.status)}}</span></td>
     </tr>`;
   }}).join("");
 
-  document.querySelector("#matrixTable tbody").innerHTML = (VORTRA_DATA.matrix.rows || []).map(r => `<tr>
+  document.querySelector("#matrixTable tbody").innerHTML = (VORTRA_DATA.matrix?.rows || []).map(r => `<tr>
     <td class="mono">${{escapeHtml(r.config_name)}}</td>
-    <td>${{r.oew_kg.toFixed(3)}}</td>
-    <td>${{r.w_act_kg.toFixed(3)}}</td>
-    <td>${{r.aspect_ratio.toFixed(2)}}</td>
-    <td>${{r.v_stall_ms.toFixed(2)}}</td>
-    <td>${{r.l_over_d.toFixed(2)}}</td>
-    <td>${{(r.sm_c1 * 100).toFixed(1)}}%</td>
-    <td>${{r.t_real_min.toFixed(2)}}</td>
-    <td>${{r.sf_spar.toFixed(2)}}</td>
-    <td>${{r.taint_pct != null ? r.taint_pct.toFixed(1) + "%" : "N/A"}}</td>
+    <td>${{fmtNum(r.oew_kg, 3)}}</td>
+    <td>${{fmtNum(r.w_act_kg, 3)}}</td>
+    <td>${{fmtNum(r.aspect_ratio, 2)}}</td>
+    <td>${{fmtNum(r.v_stall_ms, 2)}}</td>
+    <td>${{fmtNum(r.l_over_d, 2)}}</td>
+    <td>${{r.sm_c1 != null && Number.isFinite(Number(r.sm_c1)) ? (Number(r.sm_c1) * 100).toFixed(1) + "%" : "N/A"}}</td>
+    <td>${{fmtNum(r.t_real_min, 2)}}</td>
+    <td>${{fmtNum(r.sf_spar, 2)}}</td>
+    <td>${{r.taint_pct != null && Number.isFinite(Number(r.taint_pct)) ? Number(r.taint_pct).toFixed(1) + "%" : "N/A"}}</td>
     <td>${{r.hard_passed ? "PASS" : "WARN/FAIL"}}</td>
   </tr>`).join("");
 

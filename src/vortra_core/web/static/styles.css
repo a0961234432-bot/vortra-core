@@ -908,11 +908,108 @@ input[type="number"] {
   border: 1px solid color-mix(in srgb, var(--accent-primary) 42%, var(--border-subtle));
   border-radius: 4px;
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.pareto-preview-head {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.preset-hint {
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--status-warn) 45%, transparent);
+  background: color-mix(in srgb, var(--status-warn) 10%, transparent);
+  color: var(--text-primary);
+}
+
+.preset-diff {
+  padding: 8px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 42%, var(--border-subtle));
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.preset-diff-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.preset-diff-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-table th,
+.diff-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+}
+
+.diff-table th {
+  color: var(--text-secondary);
+  font-weight: 700;
+  background: transparent;
+}
+
+.diff-table tr:last-child td {
+  border-bottom: none;
+}
+
+.diff-changed {
+  color: var(--status-info);
+  font-weight: 700;
+}
+
+.modal-preset-panel {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.modal-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-preset-row label {
   font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.modal-preset-row select {
+  width: auto;
+  min-width: 240px;
+  max-width: 100%;
 }
 
 /* Action Toolbar inside Mode 2 */

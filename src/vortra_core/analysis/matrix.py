@@ -15,7 +15,7 @@ from vortra_core.exceptions import PhysicsDomainError, PhysicsValidationError
 from vortra_core.physics.atmosphere import G0_MS2
 from vortra_core.physics.propulsion import PropellerJCurve
 from vortra_core.physics.solver import DefaultFidelityProvider, FidelityProvider, solve_single
-from vortra_core.schema.aircraft import AircraftSpec, FidelityLevel
+from vortra_core.schema.aircraft import AircraftSpec, BatterySpec, FidelityLevel
 
 
 class _MatrixBase(BaseModel):
@@ -197,6 +197,18 @@ def run_redteam_scenarios(
     base_cd0 = base_bundle.aerodynamics.cd0
     v_nom = spec.mission.v_cruise_ms
 
+    raw_s6b_vcr = min(15.0, v_nom) if v_nom >= 15.0 else 0.75 * v_nom
+    if raw_s6b_vcr <= spec.mission.v_stall_req_ms:
+        s6b_vcr = min(
+            v_nom,
+            max(
+                1.05 * spec.mission.v_stall_req_ms,
+                0.5 * (spec.mission.v_stall_req_ms + v_nom),
+            ),
+        )
+    else:
+        s6b_vcr = raw_s6b_vcr
+
     # Scenario definitions matching workbook 06_紅隊壓力與敏感度 (S0..S6b)
     # (id, desc, caliber, temp_c, v_cr, cd0_mult, clmax_mult, thrust_mult, volt_scale)
     defs: list[tuple[str, str, Literal["limit", "bom"], float, float, float, float, float, float]] = [
@@ -241,7 +253,7 @@ def run_redteam_scenarios(
             "Low-voltage go-around (19.8V equiv, 35C, W_lim, 15 m/s, T -15%)",
             "limit",
             35.0,
-            min(15.0, v_nom) if v_nom >= 15.0 else 0.75 * v_nom,
+            s6b_vcr,
             1.05,
             0.95,
             0.85,
@@ -253,20 +265,31 @@ def run_redteam_scenarios(
     by_id: dict[str, RedTeamScenarioResult] = {}
 
     for sid, desc, cal, temp_c, v_cr, cd0_mult, clmax_mult, thrust_mult, volt_scale in defs:
-        sc_spec = spec.model_copy(deep=True)
-        sc_spec.mission.temperature_c = temp_c
-        sc_spec.mission.v_cruise_ms = v_cr
-        sc_spec.airfoil.f_rough = min(1.0, sc_spec.airfoil.f_rough * clmax_mult)
-        if cd0_mult != 1.0:
-            sc_spec.fuselage.cd_misc = sc_spec.fuselage.cd_misc + (cd0_mult - 1.0) * base_cd0
-        sc_spec.propulsion.static_thrust_n = sc_spec.propulsion.static_thrust_n * thrust_mult
-        if volt_scale != 1.0:
-            sc_spec.battery.nominal_voltage_v *= volt_scale
-            if sc_spec.battery.V_0_v is not None:
-                sc_spec.battery.V_0_v *= volt_scale
-            sc_spec.battery.go_around_ocv_v *= volt_scale
-
         try:
+            sc_spec = spec.model_copy(deep=True)
+            sc_spec.mission.temperature_c = temp_c
+            sc_spec.mission.v_cruise_ms = v_cr
+            sc_spec.airfoil.f_rough = min(1.0, sc_spec.airfoil.f_rough * clmax_mult)
+            if cd0_mult != 1.0:
+                sc_spec.fuselage.cd_misc = sc_spec.fuselage.cd_misc + (cd0_mult - 1.0) * base_cd0
+            sc_spec.propulsion.static_thrust_n = sc_spec.propulsion.static_thrust_n * thrust_mult
+            if volt_scale != 1.0:
+                batt_data = sc_spec.battery.model_dump(mode="python")
+                new_v_nom = batt_data["nominal_voltage_v"] * volt_scale
+                new_v0 = (
+                    batt_data["V_0_v"] * volt_scale
+                    if batt_data["V_0_v"] is not None
+                    else None
+                )
+                new_ga = batt_data["go_around_ocv_v"] * volt_scale
+                min_scaled_v = min(new_v_nom, new_v0) if new_v0 is not None else new_v_nom
+                batt_data["nominal_voltage_v"] = new_v_nom
+                batt_data["V_0_v"] = new_v0
+                batt_data["go_around_ocv_v"] = new_ga
+                if batt_data["V_cutoff_v"] >= min_scaled_v:
+                    batt_data["V_cutoff_v"] = batt_data["V_cutoff_v"] * volt_scale
+                sc_spec.battery = BatterySpec.model_validate(batt_data)
+
             b = solve_single(sc_spec, mode=mode, caliber=cal, provider=provider)
             item = RedTeamScenarioResult(
                 scenario_id=sid,
@@ -287,22 +310,22 @@ def run_redteam_scenarios(
                 open_warns=list(b.redlines.open_warns),
                 open_fails=list(b.redlines.open_fails),
             )
-        except PhysicsDomainError as exc:
+        except (PhysicsDomainError, PhysicsValidationError) as exc:
             item = RedTeamScenarioResult(
                 scenario_id=sid,
                 description=desc,
                 caliber=cal,
                 temperature_c=temp_c,
                 v_cruise_ms=v_cr,
-                w_act_kg=spec.mission.mtow_limit_kg,
+                w_act_kg=spec.mission.mtow_limit_kg if cal == "limit" else base_bundle.mass.mtow_des_kg,
                 rho_kg_m3=base_bundle.atmosphere.rho_kg_m3,
-                v_stall_ms=float("nan"),
-                drag_cruise_n=float("nan"),
-                p_el_cruise_w=float("nan"),
+                v_stall_ms=0.0,
+                drag_cruise_n=0.0,
+                p_el_cruise_w=0.0,
                 t_real_min=0.0,
-                roc_s0_ms=float("nan"),
-                sf_spar=float("nan"),
-                sf_skin_80=float("nan"),
+                roc_s0_ms=0.0,
+                sf_spar=0.0,
+                sf_skin_80=0.0,
                 hard_passed=False,
                 open_fails=[f"DOMAIN_ERROR: {exc}"],
                 note=str(exc),

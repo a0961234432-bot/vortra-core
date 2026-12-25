@@ -63,16 +63,28 @@ class MissionRequirements(_StrictBase):
 
     @model_validator(mode="after")
     def _validate(self) -> MissionRequirements:
-        _check_pos(self.v_stall_req_ms, "mission.v_stall_req_ms")
-        _check_pos(self.v_cruise_ms, "mission.v_cruise_ms")
+        v_s_req = _check_pos(self.v_stall_req_ms, "mission.v_stall_req_ms")
+        v_cr = _check_pos(self.v_cruise_ms, "mission.v_cruise_ms")
+        if v_cr <= v_s_req:
+            raise PhysicsValidationError(
+                f"mission.v_cruise_ms ({v_cr}) must be > mission.v_stall_req_ms ({v_s_req})"
+            )
         val_vd = _check_pos(self.v_dive_ratio, "mission.v_dive_ratio")
         if val_vd <= 1.0:
             raise PhysicsValidationError(f"mission.v_dive_ratio must be > 1.0, got {val_vd}")
-        _check_pos(self.oew_max_kg, "mission.oew_max_kg")
-        _check_pos(self.mtow_limit_kg, "mission.mtow_limit_kg")
+        oew_max = _check_pos(self.oew_max_kg, "mission.oew_max_kg")
+        mtow_lim = _check_pos(self.mtow_limit_kg, "mission.mtow_limit_kg")
+        if oew_max > mtow_lim:
+            raise PhysicsValidationError(
+                f"mission.oew_max_kg ({oew_max}) must be <= mission.mtow_limit_kg ({mtow_lim})"
+            )
         _check_pos(self.endurance_req_min, "mission.endurance_req_min")
         _check_nonneg(self.roc_target_ms, "mission.roc_target_ms")
-        _check_nonneg(self.payload_kg, "mission.payload_kg")
+        payload = _check_nonneg(self.payload_kg, "mission.payload_kg")
+        if payload >= mtow_lim:
+            raise PhysicsValidationError(
+                f"mission.payload_kg ({payload}) must be < mission.mtow_limit_kg ({mtow_lim})"
+            )
         _check_finite(self.payload_x_m, "mission.payload_x_m")
         t_c = _check_finite(self.temperature_c, "mission.temperature_c")
         if t_c <= -273.15:
@@ -318,12 +330,21 @@ class BatterySpec(_StrictBase):
     @model_validator(mode="after")
     def _validate(self) -> BatterySpec:
         _check_pos(self.capacity_ah, "battery.capacity_ah")
-        _check_pos(self.nominal_voltage_v, "battery.nominal_voltage_v")
+        v_nom = _check_pos(self.nominal_voltage_v, "battery.nominal_voltage_v")
+        v_0: float | None = None
         if self.V_0_v is not None:
-            _check_pos(self.V_0_v, "battery.V_0_v")
+            v_0 = _check_pos(self.V_0_v, "battery.V_0_v")
         if self.k_1_v_per_ah is not None:
             _check_nonneg(self.k_1_v_per_ah, "battery.k_1_v_per_ah")
-        _check_pos(self.V_cutoff_v, "battery.V_cutoff_v")
+        v_cut = _check_pos(self.V_cutoff_v, "battery.V_cutoff_v")
+        if v_cut >= v_nom:
+            raise PhysicsValidationError(
+                f"battery.V_cutoff_v ({v_cut}) must be < battery.nominal_voltage_v ({v_nom})"
+            )
+        if v_0 is not None and v_cut >= v_0:
+            raise PhysicsValidationError(
+                f"battery.V_cutoff_v ({v_cut}) must be < battery.V_0_v ({v_0})"
+            )
         _check_pos(self.mass_kg, "battery.mass_kg")
         _check_pos(self.i_max_a, "battery.i_max_a")
         _check_pos(self.dcir_ohm, "battery.dcir_ohm")
@@ -519,6 +540,14 @@ class FidelityConfig(_StrictBase):
     l2_data_paths: dict[str, str] = Field(default_factory=dict)
     l3_overrides: dict[str, float] = Field(default_factory=dict)
     k_cal_overrides: dict[str, float] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate(self) -> FidelityConfig:
+        for k, val in self.l3_overrides.items():
+            _check_finite(val, f"fidelity.l3_overrides[{k}]")
+        for k, val in self.k_cal_overrides.items():
+            _check_finite(val, f"fidelity.k_cal_overrides[{k}]")
+        return self
 
     @classmethod
     def uniform(cls, level: FidelityLevel) -> FidelityConfig:

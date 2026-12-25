@@ -472,6 +472,7 @@ def _solve_single_core(
         mass_cg=mass_cg,
         aero=aero,
         fidelity=prop_lvl,
+        raise_on_collapse=False,
         prop_plugin=prop_plugin,
     )
     all_warnings.extend(prop["warnings"])
@@ -493,6 +494,35 @@ def _solve_single_core(
                 prop["t_field_min"] = 0.75 * float(prop["t_real_min"])
             if "r_real_km" not in k_prop:
                 prop["r_real_km"] = float(prop["t_real_min"]) * 60.0 * spec.mission.v_cruise_ms / 1000.0
+
+    if bool(prop["voltage_collapse"]):
+        if not math.isfinite(float(prop["t_real_min"])):
+            prop["t_real_min"] = 0.0
+        if not math.isfinite(float(prop["t_field_min"])):
+            prop["t_field_min"] = 0.0
+        if not math.isfinite(float(prop["r_real_km"])):
+            prop["r_real_km"] = 0.0
+        if not math.isfinite(float(prop["i_cruise_a"])):
+            prop["i_cruise_a"] = float(prop["p_el_cruise_w"]) / max(
+                spec.battery.nominal_voltage_v, 1e-3
+            )
+        if not math.isfinite(float(prop["i_sag_pk_a"])):
+            p_pk_est = (
+                (
+                    spec.propulsion.static_thrust_n
+                    * spec.mission.v_cruise_ms
+                    * spec.propulsion.go_around_thrust_factor
+                )
+                / max(float(prop["eta_tot_cruise"]), 1e-9)
+                + spec.propulsion.avionics_power_w
+                + spec.propulsion.servo_stall_power_w
+            )
+            prop["i_sag_pk_a"] = max(
+                p_pk_est / max(spec.battery.go_around_ocv_v, 1e-3),
+                spec.battery.i_max_a * 1.05,
+            )
+        if not math.isfinite(float(prop["esc_min_a"])):
+            prop["esc_min_a"] = math.ceil((1.25 * float(prop["i_sag_pk_a"])) / 5.0) * 5.0
 
     loads = compute_loads(
         spec=spec,

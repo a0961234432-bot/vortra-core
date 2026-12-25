@@ -121,6 +121,23 @@ def _band(
 def evaluate_redlines(spec: AircraftSpec, bundle: SolveBundle) -> RedlineReport:
     """Evaluate all 15 locked hard redlines and 7 diagnostic targets."""
     m = spec.mission
+    t_real_check = _ge(
+        "Real Flight Endurance",
+        "t_real",
+        bundle.propulsion.t_real_min,
+        m.endurance_req_min,
+        "min",
+        "hard",
+    )
+    if bundle.propulsion.voltage_collapse:
+        t_real_check = t_real_check.model_copy(
+            update={
+                "passed": False,
+                "status": "FAIL",
+                "note": "Voltage collapse occurred; endurance invalid",
+            }
+        )
+
     hard: list[RedlineCheck] = [
         _le("Operating Empty Weight", "OEW", bundle.mass.oew_kg, m.oew_max_kg, "kg", "hard"),
         _le(
@@ -197,14 +214,7 @@ def evaluate_redlines(spec: AircraftSpec, bundle: SolveBundle) -> RedlineReport:
             "hard",
             warn_on_fail=True,
         ),
-        _ge(
-            "Real Flight Endurance",
-            "t_real",
-            bundle.propulsion.t_real_min,
-            m.endurance_req_min,
-            "min",
-            "hard",
-        ),
+        t_real_check,
     ]
 
     diag: list[RedlineCheck] = [

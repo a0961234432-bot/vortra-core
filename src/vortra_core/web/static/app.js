@@ -21,6 +21,18 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
+  function numOr(v, fallback) {
+    if (v === null || v === undefined || v === "") return fallback;
+    const n = typeof v === "number" ? v : Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function fmtNum(v, digits = 2, fallback = "N/A") {
+    if (v === null || v === undefined || v === "") return fallback;
+    const n = typeof v === "number" ? v : Number(v);
+    return Number.isFinite(n) ? n.toFixed(digits) : fallback;
+  }
+
   function cssVar(name) {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
   }
@@ -69,10 +81,28 @@
       btnSolve: "執行求解",
       sidebarTitle: "參數快速編輯",
       grpQuick: "常用調參 Quick Tune",
+      grpAirfoil: "翼型與氣動係數 Airfoil",
       grpEnv: "任務與環境 Environment",
       grpProp: "推進與電池 Powertrain",
       grpStruct: "結構與尾翼 Airframe",
       lblName: "構型名稱",
+      lblAirfoilPreset: "翼型預設庫",
+      lblAirfoilName: "翼型名稱",
+      lblAirfoilTc: "厚度比 t/c",
+      lblAirfoilXc: "最大厚位置 x/c",
+      lblAirfoilClMax: "2D Cl_max",
+      lblAirfoilCm0: "零升力矩 Cm0",
+      lblAirfoilAlpha0l: "零升攻角 α_0L",
+      lblBatteryPreset: "電池串數預設（僅更新電壓）",
+      presetDiffTitle: "套用前變更預覽（Before → After）",
+      btnCancel: "取消",
+      btnConfirmApply: "確認套用",
+      airfoilSelectPlaceholder: "-- 選擇標準翼型預設 --",
+      batterySelectPlaceholder: "-- 選擇電池串數預設 (3S–12S) --",
+      airfoilCustomHint: "僅為名稱標籤 — 請自行更新下方氣動係數 (t/c, Cl_max, Cm0, α_0L) 或匯入 L2 .polar",
+      noFinitePareto: "無有限前沿解 / No finite frontier points",
+      noFiniteTornado: "無有限敏感度資料 / No finite sensitivity data",
+      noFiniteData: "無有限數值資料 / No finite data",
       lblSpan: "翼展 Span",
       lblAr: "展弦比 AR",
       lblTaper: "尖削比 Taper",
@@ -115,8 +145,8 @@
       chartTornado: "龍捲風敏感度 Tornado",
       chartPareto: "柏拉圖前沿 Pareto Frontier",
       notRunYet: "尚未執行",
-      btnApplyPareto: "套用此組態",
-      paretoHint: "點擊任一前沿散點以預覽並套用設計變數",
+      btnApplyPareto: "確認套用",
+      paretoHint: "點擊任一前沿散點以預覽 Before → After (Δ) 並套用設計變數",
       hdrMatrix: "多構型比較矩陣（/api/matrix）",
       subMatrix: "將當前構型與 data_dir 中其他 YAML 設定檔並列比較",
       thCfg: "構型",
@@ -195,10 +225,28 @@
       btnSolve: "Run Solve",
       sidebarTitle: "Quick Parameters",
       grpQuick: "Quick Tune",
+      grpAirfoil: "Airfoil & Aero Coeffs",
       grpEnv: "Mission & Environment",
       grpProp: "Propulsion & Battery",
       grpStruct: "Structure & Tail",
       lblName: "Config Name",
+      lblAirfoilPreset: "Airfoil Preset",
+      lblAirfoilName: "Airfoil Name",
+      lblAirfoilTc: "Thickness t/c",
+      lblAirfoilXc: "Max Thick x/c",
+      lblAirfoilClMax: "2D Cl_max",
+      lblAirfoilCm0: "Zero-Lift Cm0",
+      lblAirfoilAlpha0l: "Zero-Lift α_0L",
+      lblBatteryPreset: "Battery Pack Preset (Voltage-Only)",
+      presetDiffTitle: "Preview Changes Before Apply (Before → After)",
+      btnCancel: "Cancel",
+      btnConfirmApply: "Confirm Apply",
+      airfoilSelectPlaceholder: "-- Select standard airfoil preset --",
+      batterySelectPlaceholder: "-- Select battery preset (3S–12S) --",
+      airfoilCustomHint: "Label only — update aerodynamic coefficients below or import L2 .polar",
+      noFinitePareto: "無有限前沿解 / No finite frontier points",
+      noFiniteTornado: "No finite sensitivity data",
+      noFiniteData: "No finite data",
       lblSpan: "Wing Span",
       lblAr: "Aspect Ratio",
       lblTaper: "Taper Ratio",
@@ -241,8 +289,8 @@
       chartTornado: "Tornado Sensitivity",
       chartPareto: "Pareto Frontier",
       notRunYet: "Not run yet",
-      btnApplyPareto: "Apply Candidate",
-      paretoHint: "Click a Pareto scatter dot to preview & apply design vars",
+      btnApplyPareto: "Confirm Apply",
+      paretoHint: "Click a Pareto scatter dot to inspect Before → After (Δ) & apply",
       hdrMatrix: "Multi-Config Matrix (/api/matrix)",
       subMatrix: "Compares live spec against other YAML configs in data_dir",
       thCfg: "Config",
@@ -400,6 +448,8 @@
       ["name", "電池組名稱", "-", 1, 0, "text"],
       ["capacity_ah", "標稱容量", "Ah", 1, 0.5],
       ["nominal_voltage_v", "標稱電壓", "V", 1, 0.1],
+      ["V_0_v", "開路初始電壓 V_0", "V", 1, 0.1],
+      ["V_cutoff_v", "截止保護電壓 V_cutoff", "V", 1, 0.1],
       ["mass_kg", "電池質量", "kg", 1, 0.05],
       ["i_max_a", "最大電流", "A", 1, 5],
       ["dcir_ohm", "直流內阻 DCIR", "mΩ", 1000, 2],
@@ -443,28 +493,30 @@
   ];
 
   const PARETO_VAR_MAP = {
-    span_m: "wing.span_m",
-    "wing.span_m": "wing.span_m",
-    aspect_ratio: "wing.aspect_ratio",
-    "wing.aspect_ratio": "wing.aspect_ratio",
-    taper_ratio: "wing.taper_ratio",
-    "wing.taper_ratio": "wing.taper_ratio",
-    rib_spacing_m: "wing.rib_spacing_m",
-    "wing.rib_spacing_m": "wing.rib_spacing_m",
-    v_cruise_ms: "mission.v_cruise_ms",
-    "mission.v_cruise_ms": "mission.v_cruise_ms",
-    spar_od_m: "structure.spar_od_m",
-    "structure.spar_od_m": "structure.spar_od_m",
-    spar_thickness_m: "structure.spar_thickness_m",
-    "structure.spar_thickness_m": "structure.spar_thickness_m",
-    boom_od_m: "structure.boom_od_m",
-    "structure.boom_od_m": "structure.boom_od_m",
-    volume_h: "tail.volume_h",
-    "tail.volume_h": "tail.volume_h",
-    capacity_ah: "battery.capacity_ah",
-    "battery.capacity_ah": "battery.capacity_ah",
-    f_rough: "airfoil.f_rough",
-    "airfoil.f_rough": "airfoil.f_rough",
+    span_m: { path: "wing.span_m", scale: 1, unit: "m" },
+    "wing.span_m": { path: "wing.span_m", scale: 1, unit: "m" },
+    aspect_ratio: { path: "wing.aspect_ratio", scale: 1, unit: "-" },
+    "wing.aspect_ratio": { path: "wing.aspect_ratio", scale: 1, unit: "-" },
+    taper_ratio: { path: "wing.taper_ratio", scale: 1, unit: "-" },
+    "wing.taper_ratio": { path: "wing.taper_ratio", scale: 1, unit: "-" },
+    rib_spacing_m: { path: "wing.rib_spacing_m", scale: 1, unit: "m" },
+    "wing.rib_spacing_m": { path: "wing.rib_spacing_m", scale: 1, unit: "m" },
+    v_cruise_ms: { path: "mission.v_cruise_ms", scale: 1, unit: "m/s" },
+    "mission.v_cruise_ms": { path: "mission.v_cruise_ms", scale: 1, unit: "m/s" },
+    spar_od_m: { path: "structure.spar_od_m", scale: 1, unit: "m" },
+    spar_od_mm: { path: "structure.spar_od_m", scale: 1000, unit: "mm" },
+    "structure.spar_od_m": { path: "structure.spar_od_m", scale: 1, unit: "m" },
+    spar_thickness_m: { path: "structure.spar_thickness_m", scale: 1, unit: "m" },
+    "structure.spar_thickness_m": { path: "structure.spar_thickness_m", scale: 1, unit: "m" },
+    boom_od_m: { path: "structure.boom_od_m", scale: 1, unit: "m" },
+    boom_od_mm: { path: "structure.boom_od_m", scale: 1000, unit: "mm" },
+    "structure.boom_od_m": { path: "structure.boom_od_m", scale: 1, unit: "m" },
+    volume_h: { path: "tail.volume_h", scale: 1, unit: "-" },
+    "tail.volume_h": { path: "tail.volume_h", scale: 1, unit: "-" },
+    capacity_ah: { path: "battery.capacity_ah", scale: 1, unit: "Ah" },
+    "battery.capacity_ah": { path: "battery.capacity_ah", scale: 1, unit: "Ah" },
+    f_rough: { path: "airfoil.f_rough", scale: 1, unit: "-" },
+    "airfoil.f_rough": { path: "airfoil.f_rough", scale: 1, unit: "-" },
   };
 
   /* ---------------------------------------------------------------
@@ -487,11 +539,17 @@
     sensData: null,
     adviseData: null,
     paretoData: null,
+    paretoCoords: [],
     selectedParetoPt: null,
     matrixData: null,
     highlightThreshold: null,
     bibExpanded: true,
     version: "0.1.0",
+    presets: { airfoils: [], batteries: [] },
+    pendingAirfoilPresetId: null,
+    pendingBatteryPresetId: null,
+    pendingModalAirfoilPresetId: null,
+    pendingModalBatteryPresetId: null,
   };
 
   function t(key) {
@@ -568,6 +626,193 @@
   }
 
   /* ---------------------------------------------------------------
+     4b. Offline Airfoil & Battery Preset Helpers (Zero Silent Overwrite)
+     --------------------------------------------------------------- */
+  const AIRFOIL_FIELD_META = [
+    ["name", "翼型名稱", "-", 1, "text"],
+    ["thickness_ratio", "t/c", "%", 100, 2],
+    ["max_thickness_xc", "x/c", "-", 1, 2],
+    ["cl_max_2d", "Cl_max", "-", 1, 2],
+    ["cm0", "Cm0", "-", 1, 3],
+    ["alpha_0l_deg", "α_0L", "deg", 1, 1],
+  ];
+
+  const BATTERY_FIELD_META = [
+    ["nominal_voltage_v", "標稱 V_nom", "V", 1, 2],
+    ["V_0_v", "初始 V_0", "V", 1, 2],
+    ["V_cutoff_v", "截止 V_cutoff", "V", 1, 2],
+    ["go_around_ocv_v", "重飛 OCV", "V", 1, 2],
+  ];
+
+  function findMatchingAirfoilPreset(airfoilObj) {
+    if (!airfoilObj || !airfoilObj.name) return null;
+    const needle = String(airfoilObj.name).trim().toLowerCase();
+    return (state.presets.airfoils || []).find((p) => p.name.trim().toLowerCase() === needle) || null;
+  }
+
+  function isAirfoilCustomOrDivergent(airfoilObj) {
+    if (!airfoilObj) return false;
+    const match = findMatchingAirfoilPreset(airfoilObj);
+    if (!match) return true;
+    const numKeys = ["thickness_ratio", "max_thickness_xc", "cl_max_2d", "cm0", "alpha_0l_deg"];
+    return numKeys.some((k) => {
+      const a = Number(airfoilObj[k]);
+      const b = Number(match.fields[k]);
+      return !Number.isFinite(a) || Math.abs(a - b) > 1e-4;
+    });
+  }
+
+  function updateAirfoilHintEl(hintEl, airfoilObj) {
+    if (!hintEl) return;
+    if (isAirfoilCustomOrDivergent(airfoilObj)) {
+      hintEl.textContent = t("airfoilCustomHint");
+      hintEl.hidden = false;
+    } else {
+      hintEl.textContent = "";
+      hintEl.hidden = true;
+    }
+  }
+
+  function populatePresetSelectEl(selectEl, items, placeholderKey, selectedId) {
+    if (!selectEl) return;
+    const opts = [`<option value="">${escapeHtml(t(placeholderKey))}</option>`];
+    (items || []).forEach((item) => {
+      opts.push(`<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`);
+    });
+    selectEl.innerHTML = opts.join("");
+    selectEl.value = selectedId || "";
+  }
+
+  function populatePresetSelects() {
+    populatePresetSelectEl(el("airfoilPresetSelect"), state.presets.airfoils, "airfoilSelectPlaceholder", state.pendingAirfoilPresetId);
+    populatePresetSelectEl(el("batteryPresetSelect"), state.presets.batteries, "batterySelectPlaceholder", state.pendingBatteryPresetId);
+  }
+
+  function buildPresetDiffHtml(beforeObj, afterFields, metaList) {
+    const rows = metaList.map(([key, label, unit, scale, dec]) => {
+      const bRaw = beforeObj ? beforeObj[key] : undefined;
+      const aRaw = afterFields ? afterFields[key] : undefined;
+      let bTxt = "—";
+      let aTxt = "—";
+      let changed = false;
+      if (dec === "text") {
+        bTxt = bRaw != null ? String(bRaw) : "—";
+        aTxt = aRaw != null ? String(aRaw) : "—";
+        changed = bTxt !== aTxt;
+      } else {
+        const bVal = bRaw != null && Number.isFinite(Number(bRaw)) ? Number(bRaw) * scale : NaN;
+        const aVal = aRaw != null && Number.isFinite(Number(aRaw)) ? Number(aRaw) * scale : NaN;
+        bTxt = fmtNum(bVal, dec);
+        aTxt = fmtNum(aVal, dec);
+        changed = !Number.isFinite(bVal) || !Number.isFinite(aVal) || Math.abs(aVal - bVal) > 1e-6;
+      }
+      const unitTxt = unit && unit !== "-" ? ` ${unit}` : "";
+      return `<tr>
+        <td class="mono">${escapeHtml(label)}</td>
+        <td class="mono">${escapeHtml(bTxt)}${escapeHtml(unitTxt)}</td>
+        <td class="mono ${changed ? "diff-changed" : ""}">${escapeHtml(aTxt)}${escapeHtml(unitTxt)}</td>
+      </tr>`;
+    });
+    return `<table class="diff-table">
+      <thead><tr><th>欄位</th><th>Before</th><th>After</th></tr></thead>
+      <tbody>${rows.join("")}</tbody>
+    </table>`;
+  }
+
+  function refreshPresetDiffPreview(kind, scope) {
+    const isModal = scope === "modal";
+    const targetSpec = isModal ? state.draftSpec : state.spec;
+    const isAirfoil = kind === "airfoil";
+    const pendingKey = isModal
+      ? isAirfoil ? "pendingModalAirfoilPresetId" : "pendingModalBatteryPresetId"
+      : isAirfoil ? "pendingAirfoilPresetId" : "pendingBatteryPresetId";
+    const diffBox = el(
+      isModal
+        ? isAirfoil ? "modalAirfoilPresetDiff" : "modalBatteryPresetDiff"
+        : isAirfoil ? "airfoilPresetDiff" : "batteryPresetDiff"
+    );
+    const diffBody = el(
+      isModal
+        ? isAirfoil ? "modalAirfoilPresetDiffBody" : "modalBatteryPresetDiffBody"
+        : isAirfoil ? "airfoilPresetDiffBody" : "batteryPresetDiffBody"
+    );
+    if (!diffBox || !diffBody) return;
+    const presetId = state[pendingKey];
+    if (!presetId || !targetSpec) {
+      diffBox.hidden = true;
+      diffBody.innerHTML = "";
+      return;
+    }
+    const pool = isAirfoil ? state.presets.airfoils : state.presets.batteries;
+    const preset = (pool || []).find((p) => p.id === presetId);
+    if (!preset) {
+      diffBox.hidden = true;
+      diffBody.innerHTML = "";
+      return;
+    }
+    const beforeObj = isAirfoil ? targetSpec.airfoil : targetSpec.battery;
+    const metaList = isAirfoil ? AIRFOIL_FIELD_META : BATTERY_FIELD_META;
+    diffBody.innerHTML = buildPresetDiffHtml(beforeObj, preset.fields, metaList);
+    diffBox.hidden = false;
+  }
+
+  async function applyPresetSelection(kind, scope) {
+    const isModal = scope === "modal";
+    const targetSpec = isModal ? state.draftSpec : state.spec;
+    const isAirfoil = kind === "airfoil";
+    const pendingKey = isModal
+      ? isAirfoil ? "pendingModalAirfoilPresetId" : "pendingModalBatteryPresetId"
+      : isAirfoil ? "pendingAirfoilPresetId" : "pendingBatteryPresetId";
+    const selId = isModal
+      ? isAirfoil ? "modalAirfoilPresetSelect" : "modalBatteryPresetSelect"
+      : isAirfoil ? "airfoilPresetSelect" : "batteryPresetSelect";
+    const presetId = state[pendingKey];
+    if (!presetId || !targetSpec) return;
+    const pool = isAirfoil ? state.presets.airfoils : state.presets.batteries;
+    const preset = (pool || []).find((p) => p.id === presetId);
+    if (!preset) return;
+
+    const dest = isAirfoil ? targetSpec.airfoil : targetSpec.battery;
+    Object.entries(preset.fields || {}).forEach(([k, v]) => {
+      dest[k] = v;
+    });
+
+    state[pendingKey] = null;
+    const selEl = el(selId);
+    if (selEl) selEl.value = "";
+    refreshPresetDiffPreview(kind, scope);
+
+    if (isModal) {
+      renderModalBody();
+      toast(`已在草稿套用 ${preset.name}（尚未重算主視窗，請點擊「套用並重算」）`, "ok");
+    } else {
+      syncSidebarFromSpec();
+      try {
+        await runSolve();
+        toast(`已套用預設：${preset.name}`, "ok");
+      } catch (err) {
+        setStatus(t("statusSolveFail")(err.message), true);
+        toast(err.message, "danger");
+      }
+    }
+  }
+
+  function cancelPresetSelection(kind, scope) {
+    const isModal = scope === "modal";
+    const isAirfoil = kind === "airfoil";
+    const pendingKey = isModal
+      ? isAirfoil ? "pendingModalAirfoilPresetId" : "pendingModalBatteryPresetId"
+      : isAirfoil ? "pendingAirfoilPresetId" : "pendingBatteryPresetId";
+    const selId = isModal
+      ? isAirfoil ? "modalAirfoilPresetSelect" : "modalBatteryPresetSelect"
+      : isAirfoil ? "airfoilPresetSelect" : "batteryPresetSelect";
+    state[pendingKey] = null;
+    const selEl = el(selId);
+    if (selEl) selEl.value = "";
+    refreshPresetDiffPreview(kind, scope);
+  }
+
+  /* ---------------------------------------------------------------
      5. High-DPI Canvas Helpers + Hover Tooltip Registry
      --------------------------------------------------------------- */
   const chartRegistry = {};
@@ -589,12 +834,19 @@
     return { ctx, w, h };
   }
 
-  function drawGridAxes(ctx, w, h, pad, xLabel, yLabel, xMin, xMax, yMin, yMax) {
+  function drawGridAxes(ctx, w, h, pad, xLabel, yLabel, xMinIn, xMaxIn, yMinIn, yMaxIn) {
     const cBorder = cssVar("--border-subtle");
     const cAxis = cssVar("--border-strong");
     const cMuted = cssVar("--text-muted");
     const plotW = Math.max(10, w - pad.l - pad.r);
     const plotH = Math.max(10, h - pad.t - pad.b);
+
+    let xMin = Number.isFinite(xMinIn) ? xMinIn : 0;
+    let xMax = Number.isFinite(xMaxIn) ? xMaxIn : xMin + 1;
+    if (xMax <= xMin) xMax = xMin + 1;
+    let yMin = Number.isFinite(yMinIn) ? yMinIn : 0;
+    let yMax = Number.isFinite(yMaxIn) ? yMaxIn : yMin + 1;
+    if (yMax <= yMin) yMax = yMin + 1;
 
     ctx.font = '10px "JetBrains Mono", Consolas, monospace';
     ctx.strokeStyle = cBorder;
@@ -616,9 +868,9 @@
 
       ctx.fillStyle = cMuted;
       ctx.textAlign = "center";
-      ctx.fillText((xMin + (xMax - xMin) * frac).toFixed(1), x, h - pad.b + 13);
+      ctx.fillText(fmtNum(xMin + (xMax - xMin) * frac, 1, "0.0"), x, h - pad.b + 13);
       ctx.textAlign = "right";
-      ctx.fillText((yMin + (yMax - yMin) * frac).toFixed(1), pad.l - 5, y + 3);
+      ctx.fillText(fmtNum(yMin + (yMax - yMin) * frac, 1, "0.0"), pad.l - 5, y + 3);
     }
 
     ctx.strokeStyle = cAxis;
@@ -677,24 +929,24 @@
     const lim = data.limit || bundle;
     const bom = data.bom || bundle;
     const mission = (state.spec && state.spec.mission) || {};
-    const smPct = bundle.stability.sm_c1 * 100;
-    const prevSmPct = prevBundle ? prevBundle.stability.sm_c1 * 100 : undefined;
+    const smPct = Number.isFinite(Number(bundle.stability?.sm_c1)) ? Number(bundle.stability.sm_c1) * 100 : NaN;
+    const prevSmPct = prevBundle && Number.isFinite(Number(prevBundle.stability?.sm_c1)) ? Number(prevBundle.stability.sm_c1) * 100 : undefined;
 
     const defs = [
-      { label: "V_stall", val: bundle.aerodynamics.v_stall_ms, lv: lim.aerodynamics.v_stall_ms, bv: bom.aerodynamics.v_stall_ms, pv: prevBundle?.aerodynamics.v_stall_ms, unit: "m/s", fmt: (v) => v.toFixed(2), st: bundle.aerodynamics.v_stall_ms <= (mission.v_stall_req_ms || 12) ? "ok" : "danger", goodDown: true, tier: bundle.fidelity_map.aerodynamics || "L1" },
-      { label: "t_real", val: bundle.propulsion.t_real_min, lv: lim.propulsion.t_real_min, bv: bom.propulsion.t_real_min, pv: prevBundle?.propulsion.t_real_min, unit: "min", fmt: (v) => v.toFixed(1), st: bundle.propulsion.t_real_min >= (mission.endurance_req_min || 30) ? "ok" : "warn", goodDown: false, tier: bundle.fidelity_map.propulsion || "L1" },
-      { label: "L/D (cruise)", val: bundle.aerodynamics.l_over_d, lv: lim.aerodynamics.l_over_d, bv: bom.aerodynamics.l_over_d, pv: prevBundle?.aerodynamics.l_over_d, unit: "", fmt: (v) => v.toFixed(2), st: bundle.aerodynamics.l_over_d >= 10 ? "ok" : "warn", goodDown: false, tier: bundle.fidelity_map.aerodynamics || "L1" },
-      { label: "RoC", val: bundle.propulsion.roc_s0_ms, lv: lim.propulsion.roc_s0_ms, bv: bom.propulsion.roc_s0_ms, pv: prevBundle?.propulsion.roc_s0_ms, unit: "m/s", fmt: (v) => v.toFixed(2), st: bundle.propulsion.roc_s0_ms >= (mission.roc_target_ms || 3) ? "ok" : "warn", goodDown: false, tier: bundle.fidelity_map.propulsion || "L1" },
-      { label: "SF_spar", val: bundle.structures.sf_spar, lv: lim.structures.sf_spar, bv: bom.structures.sf_spar, pv: prevBundle?.structures.sf_spar, unit: "", fmt: (v) => v.toFixed(2), st: bundle.structures.sf_spar >= 1.5 ? "ok" : bundle.structures.sf_spar >= 1.0 ? "warn" : "danger", goodDown: false, tier: bundle.fidelity_map.structures || "L1" },
-      { label: "SF_skin,90", val: bundle.structures.sf_skin_90, lv: lim.structures.sf_skin_90, bv: bom.structures.sf_skin_90, pv: prevBundle?.structures.sf_skin_90, unit: "", fmt: (v) => v.toFixed(2), st: bundle.structures.sf_skin_90 >= 1.5 ? "ok" : bundle.structures.sf_skin_90 >= 1.0 ? "warn" : "danger", goodDown: false, tier: bundle.fidelity_map.cardboard || "L1" },
-      { label: "SM_C1", val: smPct, lv: lim.stability.sm_c1 * 100, bv: bom.stability.sm_c1 * 100, pv: prevSmPct, unit: "%", fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}`, st: smPct >= 8 ? "ok" : smPct >= 5 ? "warn" : "danger", goodDown: false, tier: bundle.fidelity_map.stability || "L1" },
-      { label: "OEW / W_act", val: bundle.mass.oew_kg, lv: lim.mass.w_act_kg, bv: bom.mass.w_act_kg, pv: prevBundle?.mass.oew_kg, unit: "kg", fmt: (v) => v.toFixed(2), st: bundle.mass.oew_kg <= (mission.oew_max_kg || 99) ? "ok" : "warn", goodDown: true, tier: "BOM" },
+      { label: "V_stall", val: bundle.aerodynamics?.v_stall_ms, lv: lim.aerodynamics?.v_stall_ms, bv: bom.aerodynamics?.v_stall_ms, pv: prevBundle?.aerodynamics?.v_stall_ms, unit: "m/s", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.aerodynamics?.v_stall_ms) && bundle.aerodynamics.v_stall_ms <= (mission.v_stall_req_ms || 12) ? "ok" : "danger", goodDown: true, tier: bundle.fidelity_map?.aerodynamics || "L1" },
+      { label: "t_real", val: bundle.propulsion?.t_real_min, lv: lim.propulsion?.t_real_min, bv: bom.propulsion?.t_real_min, pv: prevBundle?.propulsion?.t_real_min, unit: "min", fmt: (v) => fmtNum(v, 1), st: Number.isFinite(bundle.propulsion?.t_real_min) && bundle.propulsion.t_real_min >= (mission.endurance_req_min || 30) ? "ok" : "warn", goodDown: false, tier: bundle.fidelity_map?.propulsion || "L1" },
+      { label: "L/D (cruise)", val: bundle.aerodynamics?.l_over_d, lv: lim.aerodynamics?.l_over_d, bv: bom.aerodynamics?.l_over_d, pv: prevBundle?.aerodynamics?.l_over_d, unit: "", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.aerodynamics?.l_over_d) && bundle.aerodynamics.l_over_d >= 10 ? "ok" : "warn", goodDown: false, tier: bundle.fidelity_map?.aerodynamics || "L1" },
+      { label: "RoC", val: bundle.propulsion?.roc_s0_ms, lv: lim.propulsion?.roc_s0_ms, bv: bom.propulsion?.roc_s0_ms, pv: prevBundle?.propulsion?.roc_s0_ms, unit: "m/s", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.propulsion?.roc_s0_ms) && bundle.propulsion.roc_s0_ms >= (mission.roc_target_ms || 3) ? "ok" : "warn", goodDown: false, tier: bundle.fidelity_map?.propulsion || "L1" },
+      { label: "SF_spar", val: bundle.structures?.sf_spar, lv: lim.structures?.sf_spar, bv: bom.structures?.sf_spar, pv: prevBundle?.structures?.sf_spar, unit: "", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.structures?.sf_spar) && bundle.structures.sf_spar >= 1.5 ? "ok" : Number.isFinite(bundle.structures?.sf_spar) && bundle.structures.sf_spar >= 1.0 ? "warn" : "danger", goodDown: false, tier: bundle.fidelity_map?.structures || "L1" },
+      { label: "SF_skin,90", val: bundle.structures?.sf_skin_90, lv: lim.structures?.sf_skin_90, bv: bom.structures?.sf_skin_90, pv: prevBundle?.structures?.sf_skin_90, unit: "", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.structures?.sf_skin_90) && bundle.structures.sf_skin_90 >= 1.5 ? "ok" : Number.isFinite(bundle.structures?.sf_skin_90) && bundle.structures.sf_skin_90 >= 1.0 ? "warn" : "danger", goodDown: false, tier: bundle.fidelity_map?.cardboard || "L1" },
+      { label: "SM_C1", val: smPct, lv: Number.isFinite(lim.stability?.sm_c1) ? lim.stability.sm_c1 * 100 : NaN, bv: Number.isFinite(bom.stability?.sm_c1) ? bom.stability.sm_c1 * 100 : NaN, pv: prevSmPct, unit: "%", fmt: (v) => Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}` : "N/A", st: Number.isFinite(smPct) && smPct >= 8 ? "ok" : Number.isFinite(smPct) && smPct >= 5 ? "warn" : "danger", goodDown: false, tier: bundle.fidelity_map?.stability || "L1" },
+      { label: "OEW / W_act", val: bundle.mass?.oew_kg, lv: lim.mass?.w_act_kg, bv: bom.mass?.w_act_kg, pv: prevBundle?.mass?.oew_kg, unit: "kg", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.mass?.oew_kg) && bundle.mass.oew_kg <= (mission.oew_max_kg || 99) ? "ok" : "warn", goodDown: true, tier: "BOM" },
     ];
 
     el("kpiGrid").innerHTML = defs
       .map((d) => {
         let deltaHtml = `<span class="kpi-delta flat">—</span>`;
-        if (d.pv !== undefined && Number.isFinite(d.pv) && Math.abs(d.val - d.pv) > 0.005) {
+        if (d.pv !== undefined && Number.isFinite(d.pv) && Number.isFinite(d.val) && Math.abs(d.val - d.pv) > 0.005) {
           const diff = d.val - d.pv;
           const cls = (d.goodDown ? diff < 0 : diff > 0) ? "pos" : "neg";
           deltaHtml = `<span class="kpi-delta ${cls}">${diff > 0 ? "+" : ""}${diff.toFixed(2)}</span>`;
@@ -722,9 +974,9 @@
     const svg = el("planformSvg");
     if (!svg || !bundle || !state.spec) return;
     const spec = state.spec;
-    const geo = bundle.geometry;
-    const stab = bundle.stability;
-    const mass = bundle.mass;
+    const geo = bundle.geometry || {};
+    const stab = bundle.stability || {};
+    const mass = bundle.mass || {};
 
     const cAccent = cssVar("--accent-primary");
     const cInfo = cssVar("--status-info");
@@ -736,27 +988,27 @@
     const cElev = cssVar("--bg-elevated");
     const cBorder = cssVar("--border-strong");
 
-    const b = spec.wing.span_m || 1.8;
-    const taper = spec.wing.taper_ratio || 0.7;
-    const sweepDeg = spec.wing.sweep_qc_deg || 0;
+    const b = Math.max(0.2, numOr(spec.wing?.span_m, 1.8));
+    const arWing = Math.max(1.0, numOr(spec.wing?.aspect_ratio, 6.0));
+    const taper = Math.max(0.1, Math.min(1.0, numOr(spec.wing?.taper_ratio, 0.7)));
+    const sweepDeg = Math.max(-60, Math.min(60, numOr(spec.wing?.sweep_qc_deg, 0)));
     const sweepRad = (sweepDeg * Math.PI) / 180;
-    const fLenRaw = (spec.fuselage && spec.fuselage.length_m) || 1.1;
-    const fWidRaw = (spec.fuselage && spec.fuselage.width_m) || 0.14;
-    const lH = (spec.tail && spec.tail.arm_h_m) || 0.65;
-    const arH = (spec.tail && spec.tail.ar_h) || 4.0;
-    const cRootRaw = geo.c_r_m || 0.3;
-    const cTipRaw = geo.c_t_m || cRootRaw * taper;
-    const macRaw = geo.mac_m || 0.3;
-    const sH = geo.s_h_m2 || 0.12;
+    const fLenRaw = Math.max(0.3, numOr(spec.fuselage?.length_m, 1.1));
+    const fWidRaw = Math.max(0.04, numOr(spec.fuselage?.width_m, 0.14));
+    const lH = Math.max(0.1, numOr(spec.tail?.arm_h_m, 0.65));
+    const arH = Math.max(1.0, numOr(spec.tail?.ar_h, 4.0));
+    const cRootRaw = Math.max(0.05, numOr(geo.c_r_m, 0.3));
+    const cTipRaw = Math.max(0.02, numOr(geo.c_t_m, cRootRaw * taper));
+    const macRaw = Math.max(0.05, numOr(geo.mac_m, 0.3));
+    const sW = Math.max(0.01, numOr(geo.s_w_m2, (b * b) / arWing));
+    const sH = Math.max(0.005, numOr(geo.s_h_m2, 0.12));
+    const sV = Math.max(0.0, numOr(geo.s_v_m2, 0.04));
     const bHRaw = Math.sqrt(Math.max(0.01, sH * arH));
     const cHRaw = sH / Math.max(0.1, bHRaw);
-    const xRootQcRaw =
-      spec.fuselage && spec.fuselage.x_w_root_qc_m != null
-        ? Number(spec.fuselage.x_w_root_qc_m)
-        : fLenRaw * 0.32;
+    const xRootQcRaw = numOr(spec.fuselage?.x_w_root_qc_m, fLenRaw * 0.32);
 
     const maxExtentX = Math.max(fLenRaw, xRootQcRaw + lH + cHRaw * 0.75);
-    const scale = Math.min(440 / Math.max(0.8, maxExtentX), 92 / Math.max(0.5, b * 0.5));
+    const scale = Math.max(1e-3, Math.min(440 / Math.max(0.8, maxExtentX), 92 / Math.max(0.5, b * 0.5)));
     const cx0 = (640 - maxExtentX * scale) * 0.5;
     const cy = 122;
     const fLen = fLenRaw * scale;
@@ -772,29 +1024,34 @@
     const xTailQc = xRootQc + lH * scale;
     const bH = bHRaw * scale;
     const cH = cHRaw * scale;
-    const xSpar = cx0 + ((spec.wing && spec.wing.x_spar_m) || xRootQcRaw) * scale;
+    const xSpar = cx0 + numOr(spec.wing?.x_spar_m, xRootQcRaw) * scale;
 
-    const xCgRaw = (mass.cg_c1_mm || 0) / 1000.0;
+    const cgC1Mm = numOr(mass.cg_c1_mm, fLenRaw * 350);
+    const smC1 = numOr(stab.sm_c1, 0.0);
+    const smC3 = numOr(stab.sm_c3, 0.0);
+    const xNpMac = numOr(stab.x_np_mac, 0.35);
+    const cnBeta = numOr(stab.c_n_beta, 0.0);
+    const xCgRaw = cgC1Mm / 1000.0;
     const xAcRaw = xRootQcRaw + (b / 6) * Math.tan(sweepRad);
-    const xNpRaw = xLeRoot / scale - cx0 / scale + (stab.x_np_mac || 0.35) * macRaw;
+    const xNpRaw = xLeRoot / scale - cx0 / scale + xNpMac * macRaw;
     const xCg = Math.max(cx0 + 12, Math.min(cx0 + fLen - 12, cx0 + xCgRaw * scale));
     const xAc = Math.max(cx0 + 12, Math.min(cx0 + fLen - 12, cx0 + xAcRaw * scale));
-    const xNp = Math.max(cx0 + 12, Math.min(cx0 + fLen - 12, xCg + stab.sm_c1 * macRaw * scale));
+    const xNp = Math.max(cx0 + 12, Math.min(cx0 + fLen - 12, xCg + smC1 * macRaw * scale));
 
     const wingPath = `M ${xLeRoot} ${cy - fWid * 0.35} L ${xLeTip} ${cy - halfB} L ${xTeTip} ${cy - halfB} L ${xTeRoot} ${cy - fWid * 0.35} L ${xTeRoot} ${cy + fWid * 0.35} L ${xTeTip} ${cy + halfB} L ${xLeTip} ${cy + halfB} L ${xLeRoot} ${cy + fWid * 0.35} Z`;
     const fusePath = `M ${cx0} ${cy - fWid * 0.35} Q ${cx0 - 16} ${cy} ${cx0} ${cy + fWid * 0.35} L ${cx0 + fLen * 0.55} ${cy + fWid * 0.5} L ${cx0 + fLen} ${cy + fWid * 0.16} L ${cx0 + fLen} ${cy - fWid * 0.16} L ${cx0 + fLen * 0.55} ${cy - fWid * 0.5} Z`;
     const hTailPath = `M ${xTailQc - cH * 0.3} ${cy - fWid * 0.16} L ${xTailQc - cH * 0.15} ${cy - bH * 0.5} L ${xTailQc + cH * 0.55} ${cy - bH * 0.5} L ${xTailQc + cH * 0.65} ${cy + bH * 0.5} L ${xTailQc - cH * 0.15} ${cy + bH * 0.5} L ${xTailQc - cH * 0.3} ${cy + fWid * 0.16} Z`;
-    const smPct = stab.sm_c1 * 100;
+    const smPct = smC1 * 100;
 
     const partInfo = {
-      wing: `<strong>Main Wing</strong> — Span ${b.toFixed(2)} m · AR ${spec.wing.aspect_ratio.toFixed(2)} · S ${geo.s_w_m2.toFixed(3)} m² · c_r ${(cRootRaw * 1000).toFixed(0)} mm`,
-      fuselage: `<strong>Fuselage</strong> — L ${fLenRaw.toFixed(2)} m · W ${(fWidRaw * 1000).toFixed(0)} mm · S_wet ${bundle.aerodynamics.swet_f_m2.toFixed(3)} m²`,
-      htail: `<strong>H-Tail</strong> — l_h ${lH.toFixed(2)} m · S_h ${sH.toFixed(3)} m² · V_H ${((spec.tail && spec.tail.volume_h) || 0.5).toFixed(2)}`,
-      vtail: `<strong>V-Tail</strong> — S_v ${geo.s_v_m2.toFixed(3)} m² · C_nβ ${stab.c_n_beta.toFixed(3)}`,
-      spar: `<strong>Main Spar</strong> — OD ${((spec.structure && spec.structure.spar_od_m) * 1000).toFixed(1)} mm · SF_spar ${bundle.structures.sf_spar.toFixed(2)}`,
-      cg: `<strong>CG (C1)</strong> — ${(mass.cg_c1_mm || 0).toFixed(1)} mm · SM_C1 ${smPct >= 0 ? "+" : ""}${smPct.toFixed(1)}% MAC`,
-      ac: `<strong>AC</strong> — x_ac ${xAcRaw.toFixed(3)} m · MAC ${macRaw.toFixed(3)} m`,
-      np: `<strong>NP</strong> — x_np/MAC ${stab.x_np_mac.toFixed(3)} · SM_C3 ${(stab.sm_c3 * 100).toFixed(1)}%`,
+      wing: `<strong>Main Wing</strong> — Span ${fmtNum(b, 2)} m · AR ${fmtNum(arWing, 2)} · S ${fmtNum(sW, 3)} m² · c_r ${fmtNum(cRootRaw * 1000, 0)} mm`,
+      fuselage: `<strong>Fuselage</strong> — L ${fmtNum(fLenRaw, 2)} m · W ${fmtNum(fWidRaw * 1000, 0)} mm · S_wet ${fmtNum(bundle.aerodynamics?.swet_f_m2, 3)} m²`,
+      htail: `<strong>H-Tail</strong> — l_h ${fmtNum(lH, 2)} m · S_h ${fmtNum(sH, 3)} m² · V_H ${fmtNum(spec.tail?.volume_h, 2)}`,
+      vtail: `<strong>V-Tail</strong> — S_v ${fmtNum(sV, 3)} m² · C_nβ ${fmtNum(cnBeta, 3)}`,
+      spar: `<strong>Main Spar</strong> — OD ${fmtNum(numOr(spec.structure?.spar_od_m, 0) * 1000, 1)} mm · SF_spar ${fmtNum(bundle.structures?.sf_spar, 2)}`,
+      cg: `<strong>CG (C1)</strong> — ${fmtNum(mass.cg_c1_mm, 1)} mm · SM_C1 ${smPct >= 0 ? "+" : ""}${fmtNum(smPct, 1)}% MAC`,
+      ac: `<strong>AC</strong> — x_ac ${fmtNum(xAcRaw, 3)} m · MAC ${fmtNum(macRaw, 3)} m`,
+      np: `<strong>NP</strong> — x_np/MAC ${fmtNum(stab.x_np_mac, 3)} · SM_C3 ${fmtNum(smC3 * 100, 1)}%`,
     };
     void xNpRaw;
 
@@ -832,25 +1089,40 @@
     });
 
     const pill = el("smPill");
-    pill.textContent = `SM ${smPct >= 0 ? "+" : ""}${smPct.toFixed(1)}%`;
-    pill.className = `badge num ${smPct >= 8 ? "ok" : smPct >= 5 ? "warn" : "danger"}`;
-    el("planformMetrics").textContent = `S = ${geo.s_w_m2.toFixed(3)} m² · MAC = ${macRaw.toFixed(3)} m · CG = ${(mass.cg_c1_mm || 0).toFixed(1)} mm`;
+    pill.textContent = Number.isFinite(Number(stab.sm_c1)) ? `SM ${smPct >= 0 ? "+" : ""}${smPct.toFixed(1)}%` : "SM N/A";
+    pill.className = `badge num ${Number.isFinite(Number(stab.sm_c1)) && smPct >= 8 ? "ok" : Number.isFinite(Number(stab.sm_c1)) && smPct >= 5 ? "warn" : "danger"}`;
+    el("planformMetrics").textContent = `S = ${fmtNum(geo.s_w_m2, 3)} m² · MAC = ${fmtNum(geo.mac_m, 3)} m · CG = ${fmtNum(mass.cg_c1_mm, 1)} mm`;
   }
 
   function drawVnChart(bundle) {
     const canvas = el("vnChart");
-    const pts = (bundle && bundle.loads && bundle.loads.vn_points) || [];
+    const pts = ((bundle && bundle.loads && bundle.loads.vn_points) || []).filter(
+      (pt) =>
+        pt &&
+        Number.isFinite(pt.v_eas_ms) &&
+        Number.isFinite(pt.n_limit_pos) &&
+        Number.isFinite(pt.n_limit_neg) &&
+        Number.isFinite(pt.n_ult_pos) &&
+        Number.isFinite(pt.n_ult_neg)
+    );
     const draw = (mx, my) => {
       const p = prepareCanvas(canvas);
-      if (!p || !pts.length) return null;
+      if (!p) return null;
       const { ctx, w, h } = p;
+      if (!pts.length) {
+        ctx.fillStyle = cssVar("--text-muted");
+        ctx.font = '12px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.textAlign = "center";
+        ctx.fillText(t("noFiniteData"), w / 2, h / 2);
+        return null;
+      }
       const pad = { l: 42, r: 16, t: 18, b: 30 };
       const xs = pts.map((pt) => pt.v_eas_ms);
       const ys = pts.flatMap((pt) => [pt.n_ult_pos, pt.n_ult_neg, pt.n_limit_pos, pt.n_limit_neg]);
       const xMin = 0;
-      const xMax = Math.max(...xs) * 1.08;
-      const yMin = Math.min(...ys) * 1.15;
-      const yMax = Math.max(...ys) * 1.15;
+      const xMax = Math.max(1, ...xs) * 1.08;
+      const yMin = Math.min(-1, ...ys) * 1.15;
+      const yMax = Math.max(1, ...ys) * 1.15;
       const ax = drawGridAxes(ctx, w, h, pad, "V_EAS (m/s)", "n (G)", xMin, xMax, yMin, yMax);
       const cInfo = cssVar("--status-info");
       const cWarn = cssVar("--status-warn");
@@ -877,7 +1149,7 @@
 
       const hi = state.highlightThreshold === "vn";
       el("vnHighlightTag").hidden = !hi;
-      if (hi) {
+      if (hi && Number.isFinite(bundle.aerodynamics?.v_stall_ms)) {
         const vs = bundle.aerodynamics.v_stall_ms;
         ctx.strokeStyle = cWarn;
         ctx.lineWidth = 2;
@@ -905,35 +1177,43 @@
         ctx.lineTo(ax.mapX(best.v_eas_ms), h - pad.b);
         ctx.stroke();
         ctx.globalAlpha = 1;
-        return `<strong>${escapeHtml(best.label)} · V=${best.v_eas_ms.toFixed(1)} m/s</strong><br/>Limit: +${best.n_limit_pos.toFixed(2)} / ${best.n_limit_neg.toFixed(2)} G<br/>Ult: +${best.n_ult_pos.toFixed(2)} / ${best.n_ult_neg.toFixed(2)} G`;
+        return `<strong>${escapeHtml(best.label)} · V=${fmtNum(best.v_eas_ms, 1)} m/s</strong><br/>Limit: +${fmtNum(best.n_limit_pos, 2)} / ${fmtNum(best.n_limit_neg, 2)} G<br/>Ult: +${fmtNum(best.n_ult_pos, 2)} / ${fmtNum(best.n_ult_neg, 2)} G`;
       }
       return null;
     };
     chartRegistry.vnChart = draw;
     draw(null, null);
     attachChartHover("vnChart");
-    el("vnMeta").textContent = `n_lim: +${bundle.loads.n_design_limit_pos.toFixed(2)} / ${bundle.loads.n_design_limit_neg.toFixed(2)} G · V_s: ${bundle.aerodynamics.v_stall_ms.toFixed(2)} m/s`;
+    el("vnMeta").textContent = `n_lim: +${fmtNum(bundle?.loads?.n_design_limit_pos, 2)} / ${fmtNum(bundle?.loads?.n_design_limit_neg, 2)} G · V_s: ${fmtNum(bundle?.aerodynamics?.v_stall_ms, 2)} m/s`;
   }
 
   function drawTwWsChart(cd) {
     const canvas = el("twWsChart");
-    const xs = (cd && cd.ws_grid_pa) || [];
+    const xsRaw = (cd && cd.ws_grid_pa) || [];
     const draw = (mx, my) => {
       const p = prepareCanvas(canvas);
-      if (!p || !xs.length) return null;
+      if (!p) return null;
       const { ctx, w, h } = p;
+      const xs = xsRaw.filter(Number.isFinite);
+      if (!xs.length || !cd || !cd.curves) {
+        ctx.fillStyle = cssVar("--text-muted");
+        ctx.font = '12px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.textAlign = "center";
+        ctx.fillText(t("noFiniteData"), w / 2, h / 2);
+        return null;
+      }
       const pad = { l: 42, r: 16, t: 18, b: 30 };
       const allY = [
-        ...cd.curves.cruise,
-        ...cd.curves.climb,
-        ...cd.curves.turn,
-        ...cd.curves.takeoff_roll,
-        cd.operating_point[1],
-      ];
+        ...(cd.curves.cruise || []),
+        ...(cd.curves.climb || []),
+        ...(cd.curves.turn || []),
+        ...(cd.curves.takeoff_roll || []),
+        cd.operating_point ? cd.operating_point[1] : NaN,
+      ].filter(Number.isFinite);
       const xMin = Math.min(...xs);
       const xMax = Math.max(...xs);
       const yMin = 0;
-      const yMax = Math.min(1.5, Math.max(...allY) * 1.15);
+      const yMax = Math.min(1.5, Math.max(0.2, ...allY) * 1.15);
       const ax = drawGridAxes(ctx, w, h, pad, "W/S (Pa)", "T/W", xMin, xMax, yMin, yMax);
       const palette = {
         cruise: cssVar("--status-info"),
@@ -942,18 +1222,25 @@
         takeoff_roll: cssVar("--accent-primary"),
       };
       for (const [k, arr] of Object.entries(cd.curves)) {
+        if (!Array.isArray(arr)) continue;
         ctx.strokeStyle = palette[k] || cssVar("--text-primary");
         ctx.lineWidth = 2;
         ctx.beginPath();
-        xs.forEach((xv, i) => {
+        let started = false;
+        xsRaw.forEach((xv, i) => {
+          const yv = arr[i];
+          if (!Number.isFinite(xv) || !Number.isFinite(yv)) {
+            started = false;
+            return;
+          }
           const px = ax.mapX(xv);
-          const py = ax.mapY(Math.min(yMax, arr[i]));
-          if (i === 0) ctx.moveTo(px, py);
+          const py = ax.mapY(Math.min(yMax, Math.max(yMin, yv)));
+          if (!started) { ctx.moveTo(px, py); started = true; }
           else ctx.lineTo(px, py);
         });
         ctx.stroke();
       }
-      if (cd.ws_stall_pa >= xMin && cd.ws_stall_pa <= xMax) {
+      if (Number.isFinite(cd.ws_stall_pa) && cd.ws_stall_pa >= xMin && cd.ws_stall_pa <= xMax) {
         const sx = ax.mapX(cd.ws_stall_pa);
         ctx.strokeStyle = cssVar("--status-danger");
         ctx.setLineDash([4, 4]);
@@ -963,30 +1250,36 @@
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      const [opWs, opTw] = cd.operating_point;
-      const ox = ax.mapX(opWs);
-      const oy = ax.mapY(Math.min(yMax, opTw));
-      ctx.fillStyle = cssVar("--status-ok");
-      ctx.beginPath();
-      ctx.arc(ox, oy, 5.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = cssVar("--text-primary");
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
+      const opWs = cd.operating_point ? cd.operating_point[0] : NaN;
+      const opTw = cd.operating_point ? cd.operating_point[1] : NaN;
+      if (Number.isFinite(opWs) && Number.isFinite(opTw)) {
+        const ox = ax.mapX(opWs);
+        const oy = ax.mapY(Math.min(yMax, Math.max(yMin, opTw)));
+        ctx.fillStyle = cssVar("--status-ok");
+        ctx.beginPath();
+        ctx.arc(ox, oy, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = cssVar("--text-primary");
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
 
-      const hi = state.highlightThreshold === "tw";
-      el("twHighlightTag").hidden = !hi;
-      if (hi) {
-        ctx.strokeStyle = cssVar("--status-warn");
-        ctx.lineWidth = 2;
-        ctx.strokeRect(ox - 9, oy - 9, 18, 18);
+        const hi = state.highlightThreshold === "tw";
+        el("twHighlightTag").hidden = !hi;
+        if (hi) {
+          ctx.strokeStyle = cssVar("--status-warn");
+          ctx.lineWidth = 2;
+          ctx.strokeRect(ox - 9, oy - 9, 18, 18);
+        }
+      } else {
+        el("twHighlightTag").hidden = true;
       }
 
       if (mx !== null && mx >= pad.l && mx <= w - pad.r && my >= pad.t && my <= h - pad.b) {
         const wsH = ax.invX(mx);
         let idx = 0;
         let bd = Infinity;
-        xs.forEach((xv, i) => {
+        xsRaw.forEach((xv, i) => {
+          if (!Number.isFinite(xv)) return;
           const d = Math.abs(xv - wsH);
           if (d < bd) { bd = d; idx = i; }
         });
@@ -994,43 +1287,60 @@
         ctx.globalAlpha = 0.35;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(ax.mapX(xs[idx]), pad.t);
-        ctx.lineTo(ax.mapX(xs[idx]), h - pad.b);
+        ctx.moveTo(ax.mapX(xsRaw[idx]), pad.t);
+        ctx.lineTo(ax.mapX(xsRaw[idx]), h - pad.b);
         ctx.stroke();
         ctx.globalAlpha = 1;
-        return `<strong>W/S = ${xs[idx].toFixed(1)} Pa</strong><br/>cruise: ${cd.curves.cruise[idx].toFixed(3)} · climb: ${cd.curves.climb[idx].toFixed(3)}<br/>turn: ${cd.curves.turn[idx].toFixed(3)} · TO: ${cd.curves.takeoff_roll[idx].toFixed(3)}`;
+        return `<strong>W/S = ${fmtNum(xsRaw[idx], 1)} Pa</strong><br/>cruise: ${fmtNum(cd.curves.cruise?.[idx], 3)} · climb: ${fmtNum(cd.curves.climb?.[idx], 3)}<br/>turn: ${fmtNum(cd.curves.turn?.[idx], 3)} · TO: ${fmtNum(cd.curves.takeoff_roll?.[idx], 3)}`;
       }
       return null;
     };
     chartRegistry.twWsChart = draw;
     draw(null, null);
     attachChartHover("twWsChart");
-    el("twMeta").textContent = `Design Point: W/S = ${cd.operating_point[0].toFixed(1)} Pa · T/W = ${cd.operating_point[1].toFixed(3)}`;
+    el("twMeta").textContent = `Design Point: W/S = ${fmtNum(cd?.operating_point?.[0], 1)} Pa · T/W = ${fmtNum(cd?.operating_point?.[1], 3)}`;
   }
 
   function drawSchrenkChart(bundle) {
     const canvas = el("schrenkChart");
     const sch = bundle && bundle.loads && bundle.loads.schrenk;
-    const ys = (sch && sch.y_stations_m) || [];
+    const ysRaw = (sch && sch.y_stations_m) || [];
     const draw = (mx, my) => {
       const p = prepareCanvas(canvas);
-      if (!p || !ys.length) return null;
+      if (!p) return null;
       const { ctx, w, h } = p;
+      const ys = ysRaw.filter(Number.isFinite);
+      const finiteVals = [...((sch && sch.shear_n) || []), ...((sch && sch.moment_nm) || [])].filter(Number.isFinite);
+      if (!ys.length || !finiteVals.length) {
+        ctx.fillStyle = cssVar("--text-muted");
+        ctx.font = '12px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.textAlign = "center";
+        ctx.fillText(t("noFiniteData"), w / 2, h / 2);
+        return null;
+      }
       const pad = { l: 44, r: 16, t: 18, b: 30 };
       const xMin = 0;
-      const xMax = Math.max(...ys);
-      const yMax = Math.max(1, ...sch.shear_n, ...sch.moment_nm) * 1.12;
-      const ax = drawGridAxes(ctx, w, h, pad, "y (m)", "V (N) / M (N·m)", xMin, xMax, 0, yMax);
+      const xMax = Math.max(0.1, ...ys);
+      const yMin = Math.min(0, ...finiteVals);
+      const yMax = Math.max(1, ...finiteVals) * 1.12;
+      const ax = drawGridAxes(ctx, w, h, pad, "y (m)", "V (N) / M (N·m)", xMin, xMax, yMin, yMax);
       const cInfo = cssVar("--status-info");
       const cWarn = cssVar("--status-warn");
       const plot = (arr, color) => {
+        if (!Array.isArray(arr)) return;
         ctx.strokeStyle = color;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ys.forEach((yv, i) => {
+        let started = false;
+        ysRaw.forEach((yv, i) => {
+          const val = arr[i];
+          if (!Number.isFinite(yv) || !Number.isFinite(val)) {
+            started = false;
+            return;
+          }
           const px = ax.mapX(yv);
-          const py = ax.mapY(arr[i]);
-          if (i === 0) ctx.moveTo(px, py);
+          const py = ax.mapY(val);
+          if (!started) { ctx.moveTo(px, py); started = true; }
           else ctx.lineTo(px, py);
         });
         ctx.stroke();
@@ -1040,10 +1350,10 @@
 
       const hi = state.highlightThreshold === "schrenk";
       el("schrenkHighlightTag").hidden = !hi;
-      if (hi) {
+      if (hi && Number.isFinite(ysRaw[0]) && Number.isFinite(sch.moment_nm?.[0])) {
         ctx.fillStyle = cWarn;
         ctx.beginPath();
-        ctx.arc(ax.mapX(ys[0]), ax.mapY(sch.moment_nm[0]), 6, 0, Math.PI * 2);
+        ctx.arc(ax.mapX(ysRaw[0]), ax.mapY(sch.moment_nm[0]), 6, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -1051,7 +1361,8 @@
         const yH = ax.invX(mx);
         let idx = 0;
         let bd = Infinity;
-        ys.forEach((yv, i) => {
+        ysRaw.forEach((yv, i) => {
+          if (!Number.isFinite(yv)) return;
           const d = Math.abs(yv - yH);
           if (d < bd) { bd = d; idx = i; }
         });
@@ -1059,11 +1370,11 @@
         ctx.globalAlpha = 0.35;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(ax.mapX(ys[idx]), pad.t);
-        ctx.lineTo(ax.mapX(ys[idx]), h - pad.b);
+        ctx.moveTo(ax.mapX(ysRaw[idx]), pad.t);
+        ctx.lineTo(ax.mapX(ysRaw[idx]), h - pad.b);
         ctx.stroke();
         ctx.globalAlpha = 1;
-        return `<strong>y = ${ys[idx].toFixed(3)} m</strong><br/>Shear V: ${sch.shear_n[idx].toFixed(2)} N<br/>Moment M: ${sch.moment_nm[idx].toFixed(2)} N·m`;
+        return `<strong>y = ${fmtNum(ysRaw[idx], 3)} m</strong><br/>Shear V: ${fmtNum(sch.shear_n?.[idx], 2)} N<br/>Moment M: ${fmtNum(sch.moment_nm?.[idx], 2)} N·m`;
       }
       return null;
     };
@@ -1071,7 +1382,8 @@
     draw(null, null);
     attachChartHover("schrenkChart");
     if (sch) {
-      el("schrenkMeta").textContent = `M_root: ${sch.moment_nm[0].toFixed(2)} N·m · V_root: ${sch.shear_n[0].toFixed(1)} N · δ_tip: ${(sch.tip_deflection_m * 1000).toFixed(1)} mm`;
+      const tipMm = Number.isFinite(Number(sch.tip_deflection_m)) ? Number(sch.tip_deflection_m) * 1000 : NaN;
+      el("schrenkMeta").textContent = `M_root: ${fmtNum(sch.moment_nm?.[0], 2)} N·m · V_root: ${fmtNum(sch.shear_n?.[0], 1)} N · δ_tip: ${fmtNum(tipMm, 1)} mm`;
     }
   }
 
@@ -1088,18 +1400,25 @@
         ctx.fillText(t("notRunYet"), w / 2, h / 2);
         return null;
       }
-      const hist = state.mcData.histograms[kpi];
-      const stats = state.mcData.summary.kpis[kpi];
-      if (!hist || !stats) return null;
+      const hist = state.mcData.histograms?.[kpi];
+      const stats = state.mcData.summary?.kpis?.[kpi];
+      const edges = (hist && hist.edges) || [];
+      const counts = (hist && hist.counts) || [];
+      if (!hist || !stats || edges.length < 2 || !counts.length || !edges.every(Number.isFinite)) {
+        ctx.fillStyle = cssVar("--text-muted");
+        ctx.font = '12px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.textAlign = "center";
+        ctx.fillText(t("noFiniteData"), w / 2, h / 2);
+        return null;
+      }
       const pad = { l: 42, r: 16, t: 18, b: 30 };
-      const edges = hist.edges;
-      const counts = hist.counts;
       const xMin = edges[0];
       const xMax = edges[edges.length - 1];
-      const yMax = Math.max(1, ...counts) * 1.15;
+      const yMax = Math.max(1, ...counts.filter(Number.isFinite)) * 1.15;
       const ax = drawGridAxes(ctx, w, h, pad, kpi, "Count", xMin, xMax, 0, yMax);
       const cAccent = cssVar("--accent-primary");
       counts.forEach((c, i) => {
+        if (!Number.isFinite(c)) return;
         const x0 = ax.mapX(edges[i]);
         const x1 = ax.mapX(edges[i + 1]);
         const y0 = ax.mapY(c);
@@ -1132,7 +1451,7 @@
         const xH = ax.invX(mx);
         const idx = counts.findIndex((_, i) => xH >= edges[i] && xH <= edges[i + 1]);
         if (idx >= 0) {
-          return `<strong>[${edges[idx].toFixed(2)}, ${edges[idx + 1].toFixed(2)}]</strong><br/>Count: ${counts[idx]} / ${state.mcData.summary.n_samples}`;
+          return `<strong>[${fmtNum(edges[idx], 2)}, ${fmtNum(edges[idx + 1], 2)}]</strong><br/>Count: ${counts[idx]} / ${state.mcData.summary.n_samples}`;
         }
       }
       return null;
@@ -1144,7 +1463,7 @@
 
   function renderMonteCarlo(data) {
     state.mcData = data;
-    const sum = data.summary;
+    const sum = data.summary || {};
     const sel = el("mcKpiSelect");
     const keys = Object.keys(data.histograms || {});
     const prev = sel.value;
@@ -1153,13 +1472,15 @@
       .join("");
     if (prev && keys.includes(prev)) sel.value = prev;
     const activeKpi = sel.value || keys[0];
-    const p50 = activeKpi && sum.kpis[activeKpi] ? sum.kpis[activeKpi].p50.toFixed(2) : "—";
+    const kpiStats = activeKpi && sum.kpis ? sum.kpis[activeKpi] : null;
+    const p50 = kpiStats && Number.isFinite(kpiStats.p50) ? kpiStats.p50.toFixed(2) : "N/A";
+    const passPct = Number.isFinite(sum.redline_pass_rate) ? (sum.redline_pass_rate * 100).toFixed(1) : "N/A";
     el("mcStatsText").textContent = t("mcStats")(
-      sum.n_samples,
+      sum.n_samples || 0,
       p50,
-      (sum.redline_pass_rate * 100).toFixed(1),
-      sum.elapsed_s.toFixed(3),
-      sum.voltage_collapse_count
+      passPct,
+      fmtNum(sum.elapsed_s, 3),
+      sum.voltage_collapse_count ?? 0
     );
     if (activeKpi) drawMcChart(activeKpi);
   }
@@ -1170,7 +1491,7 @@
       const p = prepareCanvas(canvas);
       if (!p) return null;
       const { ctx, w, h } = p;
-      if (!state.sensData || !state.sensData.tornado || !state.sensData.tornado.bars.length) {
+      if (!state.sensData || !state.sensData.tornado || !state.sensData.tornado.bars?.length) {
         ctx.fillStyle = cssVar("--text-muted");
         ctx.font = '12px "Segoe UI", "Microsoft JhengHei", sans-serif';
         ctx.textAlign = "center";
@@ -1180,8 +1501,18 @@
       const bars = state.sensData.tornado.bars.slice(0, 8);
       const base = state.sensData.tornado.base_val;
       const vals = bars.flatMap((b) => [b.low_val, b.high_val, base]).filter(Number.isFinite);
-      const vMin = Math.min(...vals) * 0.985;
-      const vMax = Math.max(...vals) * 1.015;
+      if (vals.length === 0 || !Number.isFinite(base)) {
+        ctx.fillStyle = cssVar("--text-muted");
+        ctx.font = '12px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.textAlign = "center";
+        ctx.fillText(t("noFiniteTornado"), w / 2, h / 2);
+        return null;
+      }
+      const rawMin = Math.min(...vals);
+      const rawMax = Math.max(...vals);
+      const padV = Math.max(1e-6, (rawMax - rawMin) * 0.05);
+      const vMin = rawMin - padV;
+      const vMax = rawMax + padV;
       const pad = { l: 112, r: 16, t: 16, b: 26 };
       const plotW = Math.max(10, w - pad.l - pad.r);
       const mapX = (v) => pad.l + ((v - vMin) / Math.max(1e-9, vMax - vMin)) * plotW;
@@ -1197,28 +1528,32 @@
       bars.forEach((b, i) => {
         const y = pad.t + i * rowH + 4;
         const bh = Math.max(8, rowH - 8);
-        const lx = mapX(b.low_val);
-        const hx = mapX(b.high_val);
-        ctx.fillStyle = cssVar("--status-danger");
-        ctx.fillRect(Math.min(lx, bx), y, Math.abs(bx - lx), bh);
-        ctx.fillStyle = cssVar("--status-ok");
-        ctx.fillRect(Math.min(hx, bx), y, Math.abs(bx - hx), bh);
+        if (Number.isFinite(b.low_val)) {
+          const lx = mapX(b.low_val);
+          ctx.fillStyle = cssVar("--status-danger");
+          ctx.fillRect(Math.min(lx, bx), y, Math.abs(bx - lx), bh);
+        }
+        if (Number.isFinite(b.high_val)) {
+          const hx = mapX(b.high_val);
+          ctx.fillStyle = cssVar("--status-ok");
+          ctx.fillRect(Math.min(hx, bx), y, Math.abs(bx - hx), bh);
+        }
         ctx.fillStyle = cssVar("--text-primary");
         ctx.font = '10px "JetBrains Mono", Consolas, monospace';
         ctx.textAlign = "right";
-        ctx.fillText(b.parameter.slice(0, 15), pad.l - 6, y + bh * 0.72);
+        ctx.fillText(String(b.parameter || "").slice(0, 15), pad.l - 6, y + bh * 0.72);
       });
 
       ctx.fillStyle = cssVar("--text-muted");
       ctx.font = '10px "JetBrains Mono", Consolas, monospace';
       ctx.textAlign = "center";
-      ctx.fillText(`Base: ${base.toFixed(2)}`, bx, h - 8);
+      ctx.fillText(`Base: ${fmtNum(base, 2)}`, bx, h - 8);
 
       if (mx !== null && my >= pad.t && my <= h - pad.b) {
         const idx = Math.floor((my - pad.t) / rowH);
         const b = bars[idx];
         if (b) {
-          return `<strong>${escapeHtml(b.parameter)}</strong><br/>Low: ${b.low_val.toFixed(2)} · High: ${b.high_val.toFixed(2)}<br/>Base: ${base.toFixed(2)}`;
+          return `<strong>${escapeHtml(b.parameter)}</strong><br/>Low: ${fmtNum(b.low_val, 2)} · High: ${fmtNum(b.high_val, 2)}<br/>Base: ${fmtNum(base, 2)}`;
         }
       }
       return null;
@@ -1231,8 +1566,8 @@
   function renderSensitivityAndAdvise(sensData, advData) {
     state.sensData = sensData;
     state.adviseData = advData;
-    el("tornadoKpiBadge").textContent = sensData.tornado.target_kpi || "t_real_min";
-    el("tornadoMeta").textContent = `Base = ${sensData.tornado.base_val.toFixed(2)} (${sensData.tornado.target_kpi})`;
+    el("tornadoKpiBadge").textContent = sensData?.tornado?.target_kpi || "t_real_min";
+    el("tornadoMeta").textContent = `Base = ${fmtNum(sensData?.tornado?.base_val, 2)} (${sensData?.tornado?.target_kpi || "t_real_min"})`;
     drawTornadoChart();
 
     const items = (advData && advData.items) || [];
@@ -1253,28 +1588,76 @@
       : `<div class="panel-sub">${escapeHtml(t("adviseEmpty"))}</div>`;
   }
 
+  function renderParetoPreviewDiff(pt) {
+    const diffEl = el("paretoPreviewDiff");
+    if (!diffEl || !pt || !state.spec) return;
+    const rows = Object.entries(pt.design_vars || {}).map(([k, v]) => {
+      const map = PARETO_VAR_MAP[k];
+      const afterVal = Number(v);
+      if (!map) {
+        return `<tr>
+          <td class="mono">${escapeHtml(k)}</td>
+          <td class="mono">—</td>
+          <td class="mono">${escapeHtml(fmtNum(afterVal, 3))}</td>
+          <td class="mono">—</td>
+          <td class="mono">—</td>
+        </tr>`;
+      }
+      const rawBefore = getPath(state.spec, map.path);
+      const beforeVal = rawBefore != null && Number.isFinite(Number(rawBefore)) ? Number(rawBefore) * map.scale : NaN;
+      const delta = Number.isFinite(beforeVal) && Number.isFinite(afterVal) ? afterVal - beforeVal : NaN;
+      const deltaStr = Number.isFinite(delta) ? `${delta >= 0 ? "+" : ""}${delta.toFixed(3)}` : "N/A";
+      const changed = Number.isFinite(delta) && Math.abs(delta) > 1e-6;
+      return `<tr>
+        <td class="mono">${escapeHtml(k)}</td>
+        <td class="mono">${escapeHtml(fmtNum(beforeVal, 3))} → <span class="${changed ? "diff-changed" : ""}">${escapeHtml(fmtNum(afterVal, 3))}</span></td>
+        <td class="mono ${changed ? "diff-changed" : ""}">${escapeHtml(deltaStr)}</td>
+        <td class="mono">${escapeHtml(map.unit || "-")}</td>
+      </tr>`;
+    });
+    diffEl.innerHTML = `<table class="diff-table">
+      <thead><tr><th>變數</th><th>Before → After</th><th>Δ</th><th>單位</th></tr></thead>
+      <tbody>${rows.join("")}</tbody>
+    </table>`;
+  }
+
   function drawParetoChart() {
     const canvas = el("paretoChart");
-    let coords = [];
     const draw = (mx, my) => {
       const p = prepareCanvas(canvas);
       if (!p) return null;
       const { ctx, w, h } = p;
       if (!state.paretoData || !(state.paretoData.frontier || []).length) {
+        state.paretoCoords = [];
         ctx.fillStyle = cssVar("--text-muted");
         ctx.font = '12px "Segoe UI", "Microsoft JhengHei", sans-serif';
         ctx.textAlign = "center";
         ctx.fillText(t("notRunYet"), w / 2, h / 2);
         return null;
       }
-      const pts = state.paretoData.frontier.filter((pt) => Number.isFinite(pt.kpis.t_real_min));
-      if (!pts.length) return null;
+      const pts = state.paretoData.frontier.filter(
+        (pt) => pt && pt.kpis && Number.isFinite(pt.kpis.t_real_min) && Number.isFinite(pt.kpis.oew_kg)
+      );
+      if (!pts.length) {
+        state.paretoCoords = [];
+        ctx.fillStyle = cssVar("--text-muted");
+        ctx.font = '12px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.textAlign = "center";
+        ctx.fillText(t("noFinitePareto"), w / 2, h / 2);
+        return null;
+      }
       const xs = pts.map((pt) => pt.kpis.oew_kg);
       const ys = pts.map((pt) => pt.kpis.t_real_min);
-      const xMin = Math.min(...xs) * 0.97;
-      const xMax = Math.max(...xs) * 1.03;
-      const yMin = Math.min(...ys) * 0.97;
-      const yMax = Math.max(...ys) * 1.03;
+      const xMinRaw = Math.min(...xs);
+      const xMaxRaw = Math.max(...xs);
+      const yMinRaw = Math.min(...ys);
+      const yMaxRaw = Math.max(...ys);
+      const xPad = Math.max(0.05, (xMaxRaw - xMinRaw) * 0.05);
+      const yPad = Math.max(0.5, (yMaxRaw - yMinRaw) * 0.05);
+      const xMin = xMinRaw - xPad;
+      const xMax = xMaxRaw + xPad;
+      const yMin = yMinRaw - yPad;
+      const yMax = yMaxRaw + yPad;
       const pad = { l: 44, r: 16, t: 18, b: 30 };
       const ax = drawGridAxes(ctx, w, h, pad, "OEW (kg)", "t_real (min)", xMin, xMax, yMin, yMax);
       const cOk = cssVar("--status-ok");
@@ -1282,7 +1665,7 @@
       const cAccent = cssVar("--accent-primary");
       const cText = cssVar("--text-primary");
 
-      coords = pts.map((pt, i) => {
+      const coords = pts.map((pt, i) => {
         const px = ax.mapX(pt.kpis.oew_kg);
         const py = ax.mapY(pt.kpis.t_real_min);
         const isSel = state.selectedParetoPt && state.selectedParetoPt._idx === i;
@@ -1303,6 +1686,7 @@
         }
         return { ...pt, _idx: i, px, py };
       });
+      state.paretoCoords = coords;
 
       if (mx !== null) {
         let best = null;
@@ -1312,7 +1696,7 @@
           if (d < bd) { bd = d; best = pt; }
         });
         if (best) {
-          return `<strong>OEW ${best.kpis.oew_kg.toFixed(2)} kg · t_real ${best.kpis.t_real_min.toFixed(1)} min</strong><br/>${best.feasible ? "FEASIBLE" : "MIN-VIOLATION"} (viol=${best.total_violation.toFixed(3)})`;
+          return `<strong>OEW ${fmtNum(best.kpis.oew_kg, 2)} kg · t_real ${fmtNum(best.kpis.t_real_min, 1)} min</strong><br/>${best.feasible ? "FEASIBLE" : "MIN-VIOLATION"} (viol=${fmtNum(best.total_violation, 3)})`;
         }
       }
       return null;
@@ -1325,17 +1709,14 @@
       const my = ev.clientY - rect.top;
       let best = null;
       let bd = 16;
-      coords.forEach((pt) => {
+      (state.paretoCoords || []).forEach((pt) => {
         const d = Math.hypot(mx - pt.px, my - pt.py);
         if (d < bd) { bd = d; best = pt; }
       });
       if (best) {
         state.selectedParetoPt = best;
-        const dvText = Object.entries(best.design_vars || {})
-          .slice(0, 4)
-          .map(([k, v]) => `${k}=${Number(v).toFixed(3)}`)
-          .join(" · ");
-        el("paretoPreviewText").textContent = `OEW ${best.kpis.oew_kg.toFixed(2)}kg · t_real ${best.kpis.t_real_min.toFixed(1)}min | ${dvText}`;
+        el("paretoPreviewText").textContent = `OEW ${fmtNum(best.kpis.oew_kg, 2)} kg · t_real ${fmtNum(best.kpis.t_real_min, 1)} min · ${best.feasible ? "FEASIBLE" : "MIN-VIOLATION"}`;
+        renderParetoPreviewDiff(best);
         el("paretoPreviewBar").hidden = false;
         drawParetoChart();
       }
@@ -1346,6 +1727,8 @@
     state.paretoData = par;
     state.selectedParetoPt = null;
     el("paretoPreviewBar").hidden = true;
+    const diffEl = el("paretoPreviewDiff");
+    if (diffEl) diffEl.innerHTML = "";
     const badge = el("paretoStatusText");
     badge.textContent = t("paretoStats")(par.status, par.feasible_count, par.pop_size);
     badge.className = `badge ${par.status === "FEASIBLE" ? "ok" : "warn"}`;
@@ -1359,16 +1742,16 @@
     el("matrixBody").innerHTML = rows
       .map((r, i) => `<tr>
         <td class="mono">${escapeHtml(r.config_name)}${i === 0 ? ' <span class="badge info">LIVE</span>' : ""}</td>
-        <td class="mono">${r.span_m.toFixed(2)}</td>
-        <td class="mono">${r.aspect_ratio.toFixed(2)}</td>
-        <td class="mono">${r.oew_kg.toFixed(3)}</td>
-        <td class="mono">${r.w_act_kg.toFixed(3)}</td>
-        <td class="mono">${r.v_stall_ms.toFixed(2)}</td>
-        <td class="mono">${r.l_over_d.toFixed(2)}</td>
-        <td class="mono">${(r.sm_c1 * 100).toFixed(1)}%</td>
-        <td class="mono">${r.t_real_min.toFixed(1)}</td>
-        <td class="mono">${r.sf_spar.toFixed(2)}</td>
-        <td class="mono">${r.taint_pct != null ? `${r.taint_pct.toFixed(1)}%` : "N/A"}</td>
+        <td class="mono">${fmtNum(r.span_m, 2)}</td>
+        <td class="mono">${fmtNum(r.aspect_ratio, 2)}</td>
+        <td class="mono">${fmtNum(r.oew_kg, 3)}</td>
+        <td class="mono">${fmtNum(r.w_act_kg, 3)}</td>
+        <td class="mono">${fmtNum(r.v_stall_ms, 2)}</td>
+        <td class="mono">${fmtNum(r.l_over_d, 2)}</td>
+        <td class="mono">${Number.isFinite(Number(r.sm_c1)) && r.sm_c1 !== null ? `${(Number(r.sm_c1) * 100).toFixed(1)}%` : "N/A"}</td>
+        <td class="mono">${fmtNum(r.t_real_min, 1)}</td>
+        <td class="mono">${fmtNum(r.sf_spar, 2)}</td>
+        <td class="mono">${r.taint_pct != null && Number.isFinite(Number(r.taint_pct)) ? `${Number(r.taint_pct).toFixed(1)}%` : "N/A"}</td>
         <td><span class="badge ${r.hard_passed ? "ok" : "warn"}">${r.hard_passed ? "PASS" : "WARN/FAIL"}</span></td>
       </tr>`)
       .join("");
@@ -1379,12 +1762,12 @@
       .map((s) => `<tr>
         <td class="mono"><strong>${escapeHtml(s.scenario_id)}</strong></td>
         <td>${escapeHtml(s.description)}</td>
-        <td class="mono">${s.temperature_c.toFixed(0)}°C</td>
-        <td class="mono">${s.v_cruise_ms.toFixed(1)}</td>
-        <td class="mono">${s.t_real_min.toFixed(1)}</td>
-        <td class="mono">${s.roc_s0_ms.toFixed(2)}</td>
-        <td class="mono">${s.sf_spar.toFixed(2)}</td>
-        <td class="mono">${s.sf_skin_80.toFixed(2)}</td>
+        <td class="mono">${fmtNum(s.temperature_c, 0)}°C</td>
+        <td class="mono">${fmtNum(s.v_cruise_ms, 1)}</td>
+        <td class="mono">${fmtNum(s.t_real_min, 1)}</td>
+        <td class="mono">${fmtNum(s.roc_s0_ms, 2)}</td>
+        <td class="mono">${fmtNum(s.sf_spar, 2)}</td>
+        <td class="mono">${fmtNum(s.sf_skin_80, 2)}</td>
         <td><span class="badge ${s.hard_passed ? "ok" : "warn"}">${s.hard_passed ? "PASS" : "WARN/FAIL"}</span></td>
       </tr>`)
       .join("");
@@ -1464,15 +1847,16 @@
       ];
     }
     el("taintBar").innerHTML = segs
-      .map((s) => `<div class="taint-seg" style="width:${s.pct.toFixed(1)}%; background:${s.color};" title="${escapeHtml(s.label)}: ${s.pct.toFixed(1)}%"></div>`)
+      .map((s) => `<div class="taint-seg" style="width:${fmtNum(s.pct, 1, "0.0")}%; background:${s.color};" title="${escapeHtml(s.label)}: ${fmtNum(s.pct, 1)}%"></div>`)
       .join("");
     el("taintLegend").innerHTML = segs
-      .map((s) => `<span><span class="taint-dot" style="background:${s.color};"></span>${escapeHtml(s.label)} <strong class="mono">${s.pct.toFixed(1)}%</strong></span>`)
+      .map((s) => `<span><span class="taint-dot" style="background:${s.color};"></span>${escapeHtml(s.label)} <strong class="mono">${fmtNum(s.pct, 1)}%</strong></span>`)
       .join("");
-    const tp = bundle.taint_pct != null ? bundle.taint_pct : 0;
+    const tp = bundle.taint_pct != null && Number.isFinite(Number(bundle.taint_pct)) ? Number(bundle.taint_pct) : 0;
+    const hasTp = bundle.taint_pct != null && Number.isFinite(Number(bundle.taint_pct));
     const tpBadge = el("taintPctBadge");
-    tpBadge.textContent = bundle.taint_pct != null ? `Taint ${tp.toFixed(1)}%` : "Taint N/A";
-    tpBadge.className = `badge num ${tp < 35 ? "ok" : tp < 65 ? "warn" : "danger"}`;
+    tpBadge.textContent = hasTp ? `Taint ${tp.toFixed(1)}%` : "Taint N/A";
+    tpBadge.className = `badge num ${!hasTp ? "warn" : tp < 35 ? "ok" : tp < 65 ? "warn" : "danger"}`;
 
     // 3. Warnings
     const warns = bundle.warnings || [];
@@ -1519,9 +1903,9 @@
         <td>${escapeHtml(c.tier)}</td>
         <td class="mono">${escapeHtml(c.symbol)}</td>
         <td>${escapeHtml(c.name)}</td>
-        <td class="mono">${c.value.toFixed(4)} ${escapeHtml(c.unit)}</td>
+        <td class="mono">${fmtNum(c.value, 4)} ${escapeHtml(c.unit)}</td>
         <td class="mono">${escapeHtml(c.threshold)}</td>
-        <td class="mono">${c.margin.toFixed(4)}</td>
+        <td class="mono">${fmtNum(c.margin, 4)}</td>
         <td class="mono">${escapeHtml(linked)}</td>
         <td><span class="badge ${cls}">${escapeHtml(c.status)}</span></td>
       `;
@@ -1556,6 +1940,8 @@
   function openFullSpecModal() {
     if (!state.spec) return;
     state.draftSpec = cloneDeep(state.spec);
+    state.pendingModalAirfoilPresetId = null;
+    state.pendingModalBatteryPresetId = null;
     renderModalTabs();
     renderModalBody();
     el("fullSpecModal").classList.add("open");
@@ -1564,6 +1950,8 @@
   function closeFullSpecModal() {
     el("fullSpecModal").classList.remove("open");
     state.draftSpec = null;
+    state.pendingModalAirfoilPresetId = null;
+    state.pendingModalBatteryPresetId = null;
   }
 
   function renderModalTabs() {
@@ -1656,6 +2044,65 @@
         renderModalBody();
       });
     } else {
+      body.innerHTML = "";
+      if (sec.id === "airfoil") {
+        const panel = document.createElement("div");
+        panel.className = "modal-preset-panel";
+        panel.innerHTML = `
+          <div class="modal-preset-row">
+            <label for="modalAirfoilPresetSelect">${escapeHtml(t("lblAirfoilPreset"))}</label>
+            <select id="modalAirfoilPresetSelect" aria-label="Modal Airfoil Preset"></select>
+          </div>
+          <div id="modalAirfoilLabelHint" class="preset-hint" hidden></div>
+          <div id="modalAirfoilPresetDiff" class="preset-diff" hidden>
+            <div class="preset-diff-title">${escapeHtml(t("presetDiffTitle"))}</div>
+            <div id="modalAirfoilPresetDiffBody" class="table-wrap"></div>
+            <div class="preset-diff-actions">
+              <button id="modalCancelAirfoilPresetBtn" type="button" class="ghost">${escapeHtml(t("btnCancel"))}</button>
+              <button id="modalApplyAirfoilPresetBtn" type="button" class="primary">${escapeHtml(t("btnConfirmApply"))}</button>
+            </div>
+          </div>
+        `;
+        body.appendChild(panel);
+        const selEl = el("modalAirfoilPresetSelect");
+        populatePresetSelectEl(selEl, state.presets.airfoils, "airfoilSelectPlaceholder", state.pendingModalAirfoilPresetId);
+        selEl.addEventListener("change", () => {
+          state.pendingModalAirfoilPresetId = selEl.value || null;
+          refreshPresetDiffPreview("airfoil", "modal");
+        });
+        el("modalApplyAirfoilPresetBtn").addEventListener("click", () => applyPresetSelection("airfoil", "modal"));
+        el("modalCancelAirfoilPresetBtn").addEventListener("click", () => cancelPresetSelection("airfoil", "modal"));
+        updateAirfoilHintEl(el("modalAirfoilLabelHint"), state.draftSpec.airfoil);
+        refreshPresetDiffPreview("airfoil", "modal");
+      } else if (sec.id === "battery") {
+        const panel = document.createElement("div");
+        panel.className = "modal-preset-panel";
+        panel.innerHTML = `
+          <div class="modal-preset-row">
+            <label for="modalBatteryPresetSelect">${escapeHtml(t("lblBatteryPreset"))}</label>
+            <select id="modalBatteryPresetSelect" aria-label="Modal Battery Preset"></select>
+          </div>
+          <div id="modalBatteryPresetDiff" class="preset-diff" hidden>
+            <div class="preset-diff-title">${escapeHtml(t("presetDiffTitle"))}</div>
+            <div id="modalBatteryPresetDiffBody" class="table-wrap"></div>
+            <div class="preset-diff-actions">
+              <button id="modalCancelBatteryPresetBtn" type="button" class="ghost">${escapeHtml(t("btnCancel"))}</button>
+              <button id="modalApplyBatteryPresetBtn" type="button" class="primary">${escapeHtml(t("btnConfirmApply"))}</button>
+            </div>
+          </div>
+        `;
+        body.appendChild(panel);
+        const selEl = el("modalBatteryPresetSelect");
+        populatePresetSelectEl(selEl, state.presets.batteries, "batterySelectPlaceholder", state.pendingModalBatteryPresetId);
+        selEl.addEventListener("change", () => {
+          state.pendingModalBatteryPresetId = selEl.value || null;
+          refreshPresetDiffPreview("battery", "modal");
+        });
+        el("modalApplyBatteryPresetBtn").addEventListener("click", () => applyPresetSelection("battery", "modal"));
+        el("modalCancelBatteryPresetBtn").addEventListener("click", () => cancelPresetSelection("battery", "modal"));
+        refreshPresetDiffPreview("battery", "modal");
+      }
+
       const grid = document.createElement("div");
       grid.className = "modal-form-grid";
       sec.fields.forEach(([key, label, unit, scale, step, type]) => {
@@ -1666,6 +2113,7 @@
         wrap.innerHTML = `<label>${escapeHtml(label)}<span class="field-unit">${escapeHtml(unit)}</span></label>`;
         const inp = document.createElement("input");
         inp.type = type === "text" ? "text" : "number";
+        inp.dataset.modalPath = `${sec.id}.${key}`;
         if (type !== "text") {
           inp.step = String(step);
           inp.value = raw != null && Number.isFinite(Number(raw)) ? Number((Number(raw) * scale).toFixed(4)) : "";
@@ -1679,11 +2127,16 @@
             const v = parseFloat(inp.value);
             if (Number.isFinite(v)) state.draftSpec[sec.id][key] = v / scale;
           }
+          if (sec.id === "airfoil") {
+            updateAirfoilHintEl(el("modalAirfoilLabelHint"), state.draftSpec.airfoil);
+            refreshPresetDiffPreview("airfoil", "modal");
+          } else if (sec.id === "battery") {
+            refreshPresetDiffPreview("battery", "modal");
+          }
         });
         wrap.appendChild(inp);
         grid.appendChild(wrap);
       });
-      body.innerHTML = "";
       body.appendChild(grid);
     }
     updateBomFooter();
@@ -1703,6 +2156,9 @@
       inp.value = inp.type === "text" ? raw : Number((Number(raw) * scale).toFixed(4));
       inp.classList.toggle("input-oob", path === "mission.relative_humidity_pct" && Number(raw) > 90);
     });
+    updateAirfoilHintEl(el("airfoilLabelHint"), state.spec.airfoil);
+    refreshPresetDiffPreview("airfoil", "sidebar");
+    refreshPresetDiffPreview("battery", "sidebar");
   }
 
   async function refreshGate3() {
@@ -1710,16 +2166,16 @@
     const entries = data.entries || [];
     el("gate3Body").innerHTML = entries
       .map((e) => {
-        const kCal = e.k_cal != null ? e.k_cal : 1.0;
+        const kCal = e.k_cal != null && Number.isFinite(Number(e.k_cal)) ? Number(e.k_cal) : 1.0;
         const drift = Math.abs(kCal - 1.0) > 0.15;
         const stCls = e.status === "GREEN" ? "ok" : e.status === "YELLOW" ? "warn" : "danger";
         return `<tr>
           <td class="mono">${escapeHtml(e.id)}</td>
           <td class="mono">${escapeHtml(e.config_id)}</td>
           <td class="mono">${escapeHtml(e.kpi || "-")}</td>
-          <td class="mono">${e.predicted.toFixed(4)}</td>
-          <td class="mono">${e.measured.toFixed(4)}</td>
-          <td class="mono">${kCal.toFixed(4)}${drift ? ' <span class="badge warn">DRIFT</span>' : ""}</td>
+          <td class="mono">${fmtNum(e.predicted, 4)}</td>
+          <td class="mono">${fmtNum(e.measured, 4)}</td>
+          <td class="mono">${fmtNum(kCal, 4)}${drift ? ' <span class="badge warn">DRIFT</span>' : ""}</td>
           <td><span class="badge ${stCls}">${escapeHtml(e.status)}</span></td>
           <td>${escapeHtml(e.notes || "-")}</td>
         </tr>`;
@@ -1903,6 +2359,10 @@
   async function loadSample() {
     const data = await apiJson("/api/sample-spec");
     state.spec = data.spec;
+    state.pendingAirfoilPresetId = null;
+    state.pendingBatteryPresetId = null;
+    if (el("airfoilPresetSelect")) el("airfoilPresetSelect").value = "";
+    if (el("batteryPresetSelect")) el("batteryPresetSelect").value = "";
     syncSidebarFromSpec();
     el("configSelect").value = "__sample__";
   }
@@ -1914,6 +2374,10 @@
     }
     const data = await apiJson(`/api/configs/${encodeURIComponent(filename)}`);
     state.spec = data.spec;
+    state.pendingAirfoilPresetId = null;
+    state.pendingBatteryPresetId = null;
+    if (el("airfoilPresetSelect")) el("airfoilPresetSelect").value = "";
+    if (el("batteryPresetSelect")) el("batteryPresetSelect").value = "";
     syncSidebarFromSpec();
     setStatus(t("statusConfigLoaded")(data.filename), false);
   }
@@ -1956,6 +2420,12 @@
     if (search) search.placeholder = t("searchPlaceholder");
     const sampleOpt = el("configSelect").querySelector('option[value="__sample__"]');
     if (sampleOpt) sampleOpt.textContent = t("sampleLabel");
+    populatePresetSelects();
+    if (state.spec) updateAirfoilHintEl(el("airfoilLabelHint"), state.spec.airfoil);
+    if (el("fullSpecModal")?.classList.contains("open")) {
+      renderModalTabs();
+      renderModalBody();
+    }
 
     const bundle = getActiveBundle(state.solveData);
     if (bundle) {
@@ -2106,7 +2576,7 @@
     });
 
     document.querySelectorAll("[data-bind]").forEach((inp) => {
-      inp.addEventListener("input", () => {
+      const onUpdate = () => {
         if (!state.spec) return;
         const path = inp.dataset.bind;
         const scale = Number(inp.dataset.scale || 1);
@@ -2118,6 +2588,12 @@
           setPath(state.spec, path, v / scale);
           inp.classList.toggle("input-oob", path === "mission.relative_humidity_pct" && v / scale > 90);
         }
+        if (path.startsWith("airfoil.")) {
+          updateAirfoilHintEl(el("airfoilLabelHint"), state.spec.airfoil);
+          refreshPresetDiffPreview("airfoil", "sidebar");
+        } else if (path.startsWith("battery.")) {
+          refreshPresetDiffPreview("battery", "sidebar");
+        }
         if (state.autoSolve) {
           clearTimeout(debounceTimer);
           debounceTimer = setTimeout(() => {
@@ -2127,8 +2603,25 @@
           state.dirty = true;
           el("dirtyBadge").hidden = false;
         }
-      });
+      };
+      inp.addEventListener("input", onUpdate);
+      inp.addEventListener("change", onUpdate);
     });
+
+    // Sidebar Offline Presets (Zero Silent Overwrite)
+    el("airfoilPresetSelect")?.addEventListener("change", (e) => {
+      state.pendingAirfoilPresetId = e.target.value || null;
+      refreshPresetDiffPreview("airfoil", "sidebar");
+    });
+    el("applyAirfoilPresetBtn")?.addEventListener("click", () => applyPresetSelection("airfoil", "sidebar"));
+    el("cancelAirfoilPresetBtn")?.addEventListener("click", () => cancelPresetSelection("airfoil", "sidebar"));
+
+    el("batteryPresetSelect")?.addEventListener("change", (e) => {
+      state.pendingBatteryPresetId = e.target.value || null;
+      refreshPresetDiffPreview("battery", "sidebar");
+    });
+    el("applyBatteryPresetBtn")?.addEventListener("click", () => applyPresetSelection("battery", "sidebar"));
+    el("cancelBatteryPresetBtn")?.addEventListener("click", () => cancelPresetSelection("battery", "sidebar"));
 
     // YAML Import / Export
     const dz = el("yamlDropzone");
@@ -2173,11 +2666,13 @@
       const kpi = el("mcKpiSelect").value;
       if (state.mcData && state.mcData.summary.kpis[kpi]) {
         const s = state.mcData.summary;
+        const p50 = Number.isFinite(s.kpis[kpi].p50) ? s.kpis[kpi].p50.toFixed(2) : "N/A";
+        const passPct = Number.isFinite(s.redline_pass_rate) ? (s.redline_pass_rate * 100).toFixed(1) : "N/A";
         el("mcStatsText").textContent = t("mcStats")(
           s.n_samples,
-          s.kpis[kpi].p50.toFixed(2),
-          (s.redline_pass_rate * 100).toFixed(1),
-          s.elapsed_s.toFixed(3),
+          p50,
+          passPct,
+          fmtNum(s.elapsed_s, 3),
           s.voltage_collapse_count
         );
       }
@@ -2194,13 +2689,26 @@
         .then(() => toast("已更新多構型比較矩陣與紅隊 S0–S6b", "ok"))
         .catch((err) => toast(`Matrix 失敗：${err.message}`, "danger"));
     });
+    el("cancelParetoBtn")?.addEventListener("click", () => {
+      state.selectedParetoPt = null;
+      el("paretoPreviewBar").hidden = true;
+      const diffEl = el("paretoPreviewDiff");
+      if (diffEl) diffEl.innerHTML = "";
+      drawParetoChart();
+    });
     el("applyParetoBtn").addEventListener("click", async () => {
       const pt = state.selectedParetoPt;
       if (!pt || !pt.design_vars) return;
       Object.entries(pt.design_vars).forEach(([k, v]) => {
-        const target = PARETO_VAR_MAP[k];
-        if (target && Number.isFinite(Number(v))) setPath(state.spec, target, Number(v));
+        const map = PARETO_VAR_MAP[k];
+        if (map && Number.isFinite(Number(v))) {
+          setPath(state.spec, map.path, Number(v) / map.scale);
+        }
       });
+      state.selectedParetoPt = null;
+      el("paretoPreviewBar").hidden = true;
+      const diffEl = el("paretoPreviewDiff");
+      if (diffEl) diffEl.innerHTML = "";
       syncSidebarFromSpec();
       try {
         await runSolve();
@@ -2274,7 +2782,12 @@
     }
 
     try {
-      const cfgList = await apiJson("/api/configs");
+      const [cfgList, presetsData] = await Promise.all([
+        apiJson("/api/configs"),
+        apiJson("/api/presets").catch(() => ({ airfoils: [], batteries: [] })),
+      ]);
+      state.presets = presetsData || { airfoils: [], batteries: [] };
+      populatePresetSelects();
       state.availableConfigs = cfgList.configs || [];
       const sel = el("configSelect");
       const opts = [`<option value="__sample__">${escapeHtml(t("sampleLabel"))}</option>`];

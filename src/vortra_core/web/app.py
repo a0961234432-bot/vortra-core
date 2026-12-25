@@ -39,6 +39,7 @@ from vortra_core.exceptions import (
     VortraCoreError,
 )
 from vortra_core.physics.solver import solve, solve_single
+from vortra_core.rag.presets import get_presets_payload
 from vortra_core.schema.aircraft import (
     AircraftSpec,
     AirfoilSpec,
@@ -537,6 +538,10 @@ def create_app(
         spec_dict = spec.model_dump(mode="json")
         yaml_text = yaml.safe_dump(spec_dict, sort_keys=False, allow_unicode=True)
         return {"spec": spec_dict, "yaml": yaml_text}
+
+    @app.get("/api/presets")
+    async def api_presets() -> dict[str, Any]:
+        return get_presets_payload()
 
     @app.post("/api/spec/parse-yaml")
     async def api_spec_parse_yaml(request: Request) -> JSONResponse:

@@ -86,6 +86,7 @@ def traub_coupled_stepping(
     dod: float | np.ndarray,
     dt_s: float = 1.0,
     raise_on_collapse: bool = True,
+    allow_all_collapse: bool = False,
 ) -> dict[str, Any]:
     """Vectorized Traub (2011) Eq. 21-25 coupled voltage-current Peukert time-stepping.
 
@@ -128,7 +129,7 @@ def traub_coupled_stepping(
     i0_arr = np.asarray(i0, dtype=np.float64)
     collapsed = np.asarray(coll0, dtype=bool).copy()
 
-    if bool(np.all(collapsed)):
+    if bool(np.all(collapsed)) and (raise_on_collapse or not allow_all_collapse):
         raise PhysicsDomainError("100% of samples suffered initial voltage collapse")
 
     # Eq. 22: initial Peukert effective capacity C_0 (Ah)
@@ -202,7 +203,7 @@ def traub_coupled_stepping(
         c_j = np.where(active, c_next, c_j)
         v_term_prev = np.where(active, v_term, v_term_prev)
 
-    if bool(np.all(collapsed)):
+    if bool(np.all(collapsed)) and (raise_on_collapse or not allow_all_collapse):
         raise PhysicsDomainError("100% of samples collapsed during Traub time-stepping")
 
     t_min_arr = (t_end_s / 60.0).reshape(shape)

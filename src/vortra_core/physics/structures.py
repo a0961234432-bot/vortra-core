@@ -110,7 +110,7 @@ def mrowczynski_knockdown(
             + h11 * h_seg * d[seg + 1, cols]
         )
 
-    out_shaped = out.reshape(t_b.shape)
+    out_shaped = np.maximum(out.reshape(t_b.shape), 1e-4)
     warnings = check_equation_bounds(
         "L1_STRUCT_HUMIDITY_MROWCZYNSKI",
         {"temperature_c": t_b, "relative_humidity_pct": rh_b},

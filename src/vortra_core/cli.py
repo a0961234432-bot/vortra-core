@@ -8,13 +8,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from vortra_core.bridges.migrate_v10 import migrate_v10
-from vortra_core.physics.solver import render_delta_audit_markdown, solve
-from vortra_core.schema.aircraft import AircraftSpec, CaliberMode, FidelityLevel
-from vortra_core.schema.results import DualCaliberBundle, SolveBundle
 
-
-def _format_solve_summary(bundle: SolveBundle) -> str:
+def _format_solve_summary(bundle: Any) -> str:
     lines = [
         f"[{bundle.config_name} | caliber={bundle.caliber} ({bundle.mass.w_act_kg:.4f} kg) | modes={bundle.fidelity_map}]",
         f"  OEW={bundle.mass.oew_kg:.4f} kg | MTOW_des={bundle.mass.mtow_des_kg:.4f} kg | CG_C1={bundle.mass.cg_c1_mm:.2f} mm | CG_C3={bundle.mass.cg_c3_mm:.2f} mm",
@@ -28,6 +23,8 @@ def _format_solve_summary(bundle: SolveBundle) -> str:
 
 
 def _cmd_migrate_v10(args: argparse.Namespace) -> int:
+    from vortra_core.bridges.migrate_v10 import migrate_v10
+
     outputs = migrate_v10(args.xlsx_path, args.out_dir)
     for k, p in outputs.items():
         print(f"{k}: {p}")
@@ -35,6 +32,10 @@ def _cmd_migrate_v10(args: argparse.Namespace) -> int:
 
 
 def _cmd_solve(args: argparse.Namespace) -> int:
+    from vortra_core.physics.solver import solve
+    from vortra_core.schema.aircraft import AircraftSpec, CaliberMode, FidelityLevel
+    from vortra_core.schema.results import DualCaliberBundle
+
     spec = AircraftSpec.from_yaml(args.config)
     mode: FidelityLevel | None = args.mode
     caliber: CaliberMode | None = args.caliber
@@ -51,6 +52,9 @@ def _cmd_solve(args: argparse.Namespace) -> int:
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
+    from vortra_core.physics.solver import render_delta_audit_markdown
+    from vortra_core.schema.aircraft import AircraftSpec
+
     spec = AircraftSpec.from_yaml(args.config)
     md = render_delta_audit_markdown(spec, out_path=args.out, caliber=args.caliber)
     if args.out:
@@ -61,10 +65,17 @@ def _cmd_audit(args: argparse.Namespace) -> int:
 
 
 def register_subcommands(subparsers: Any) -> None:
-    """Extension hook for Slices 2-4 to attach additional CLI subcommands."""
-    from vortra_core.calibration.cli_commands import register_calibration_subcommands
+    """Extension hook for Slices 2-4 and preflight doctor subcommands."""
+    from vortra_core.doctor import register_doctor_subcommand
 
-    register_calibration_subcommands(subparsers)
+    register_doctor_subcommand(subparsers)
+
+    try:
+        from vortra_core.calibration.cli_commands import register_calibration_subcommands
+
+        register_calibration_subcommands(subparsers)
+    except ImportError:
+        pass
 
     try:
         from vortra_core.analysis.cli_commands import register_analysis_subcommands

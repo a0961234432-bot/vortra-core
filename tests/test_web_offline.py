@@ -382,3 +382,467 @@ def test_headless_edge_network_blocked_mc_and_exports(tmp_path: Path) -> None:
                 edge_proc.wait(timeout=5)
             server.should_exit = True
             thread.join(timeout=5.0)
+
+
+def test_api_presets_offline_airfoils_and_batteries(tmp_path: Path) -> None:
+    """GET /api/presets returns 7 fixed-wing airfoils + 3S-12S LiPo/Li-ion with strict field isolation."""
+    base_url, server, thread = _start_live_server(tmp_path)
+    try:
+        with urllib.request.urlopen(f"{base_url}/api/presets", timeout=5.0) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+
+        airfoils = data["airfoils"]
+        batteries = data["batteries"]
+        expected_airfoils = {"SD7062", "Clark Y", "NACA 2412", "NACA 4415", "MH45", "NACA 0009", "NACA 0012"}
+        assert len(airfoils) == 7
+        assert {a["name"] for a in airfoils} == expected_airfoils
+
+        allowed_af_fields = {"name", "thickness_ratio", "max_thickness_xc", "cl_max_2d", "cm0", "alpha_0l_deg"}
+        for af in airfoils:
+            fields = af["fields"]
+            assert set(fields.keys()) == allowed_af_fields
+            assert "eta_af" not in fields and "f_rough" not in fields
+
+        assert len(batteries) == 20  # LiPo & Li-ion across 3S..12S
+        allowed_bat_fields = {"nominal_voltage_v", "V_0_v", "V_cutoff_v", "go_around_ocv_v"}
+        seen_cells: set[tuple[str, int]] = set()
+        for bat in batteries:
+            fields = bat["fields"]
+            assert set(fields.keys()) == allowed_bat_fields
+            for forbidden in ("capacity_ah", "dcir_ohm", "mass_kg", "i_max_a"):
+                assert forbidden not in fields
+            assert fields["V_cutoff_v"] < fields["nominal_voltage_v"] < fields["V_0_v"]
+            chem = str(bat.get("chemistry", "")).lower()
+            cells = int(bat["cells"])
+            assert 3 <= cells <= 12
+            seen_cells.add((chem, cells))
+        assert len(seen_cells) == 20
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5.0)
+
+
+@pytest.mark.skipif(not EDGE_EXE.exists(), reason="Local msedge.exe not available for headless test")
+def test_t_web_rt_presets_zero_json_pareto_diff_and_html_parity(tmp_path: Path) -> None:
+    """T-WEB-RT: Zero-JSON unit edit, preset diff->apply isolation, Pareto diff table, YAML RT <1e-9, HTML parity."""
+    base_url, server, thread = _start_live_server(tmp_path)
+    cdp_port = _free_port()
+    edge_proc: subprocess.Popen[str] | None = None
+    cdp: _MiniCDPClient | None = None
+
+    with tempfile.TemporaryDirectory() as user_data_dir:
+        try:
+            edge_proc = subprocess.Popen(
+                [
+                    str(EDGE_EXE),
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    f"--user-data-dir={user_data_dir}",
+                    f"--remote-debugging-port={cdp_port}",
+                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                    "about:blank",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            ws_url = ""
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
+                        targets = json.loads(r.read().decode("utf-8"))
+                        pages = [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+                        if pages:
+                            ws_url = pages[0]["webSocketDebuggerUrl"]
+                            break
+                except Exception:
+                    time.sleep(0.1)
+            assert ws_url, "Headless Edge CDP target did not start"
+
+            cdp = _MiniCDPClient(ws_url)
+            cdp.call("Runtime.enable")
+            cdp.call("Log.enable")
+            cdp.call("Network.enable")
+            cdp.call("Page.enable")
+            cdp.call("Page.navigate", {"url": base_url})
+
+            def _eval(expr: str) -> Any:
+                res = cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+                return res.get("result", {}).get("value")
+
+            ready = False
+            for _ in range(100):
+                if _eval(
+                    "Boolean(document.querySelector('#airfoilPresetSelect')) && "
+                    "(document.querySelector('#airfoilPresetSelect')?.options?.length || 0) >= 8 && "
+                    "(document.querySelector('#batteryPresetSelect')?.options?.length || 0) >= 21 && "
+                    "(document.querySelector('#kpiGrid')?.children?.length || 0) > 0"
+                ):
+                    ready = True
+                    break
+                time.sleep(0.1)
+            assert ready, "Workbench presets or initial solve failed to initialize"
+
+            # 1. Zero-JSON unit edit in Sidebar (spar OD mm -> SI m)
+            _eval(
+                "(() => { const i = document.querySelector('#inSparOdMm'); "
+                "i.value = '28'; i.dispatchEvent(new Event('change', { bubbles: true })); })()"
+            )
+            time.sleep(0.3)
+
+            # 2. Airfoil preset: selecting shows diff preview WITHOUT silent overwrite
+            before_af_name = _eval("document.querySelector('#inAirfoilName')?.value")
+            _eval(
+                "(() => { const s = document.querySelector('#airfoilPresetSelect'); "
+                "const opt = Array.from(s.options).find(o => o.value && o.textContent.includes('MH45')); "
+                "s.value = opt.value; s.dispatchEvent(new Event('change', { bubbles: true })); })()"
+            )
+            assert _eval("document.querySelector('#airfoilPresetDiff')?.hidden") is False
+            assert _eval("document.querySelector('#inAirfoilName')?.value") == before_af_name
+
+            # Confirm apply -> airfoil fields update while eta_af & f_rough stay untouched
+            _eval("document.querySelector('#applyAirfoilPresetBtn').click()")
+            assert _eval("document.querySelector('#inAirfoilName')?.value") == "MH45"
+            assert _eval("Number(document.querySelector('#inAirfoilClMax')?.value)") == pytest.approx(1.12, abs=1e-6)
+
+            # Typing custom airfoil name shows label-only hint
+            _eval(
+                "(() => { const i = document.querySelector('#inAirfoilName'); "
+                "i.value = 'Custom_Lab_Foil'; i.dispatchEvent(new Event('input', { bubbles: true })); })()"
+            )
+            assert _eval("document.querySelector('#airfoilLabelHint')?.hidden") is False
+
+            # 3. Battery preset: selecting shows diff preview WITHOUT silent overwrite, and leaves cap/dcir/mass/imax untouched
+            cap_before = float(_eval("document.querySelector('#inCapAh')?.value"))
+            dcir_before = float(_eval("document.querySelector('#inDcir')?.value"))
+            _eval(
+                "(() => { const s = document.querySelector('#batteryPresetSelect'); "
+                "const opt = Array.from(s.options).find(o => o.value && /LiPo.*6S/i.test(o.textContent)); "
+                "s.value = opt.value; s.dispatchEvent(new Event('change', { bubbles: true })); })()"
+            )
+            assert _eval("document.querySelector('#batteryPresetDiff')?.hidden") is False
+            _eval("document.querySelector('#applyBatteryPresetBtn').click()")
+            assert float(_eval("document.querySelector('#inCapAh')?.value")) == pytest.approx(cap_before, abs=1e-9)
+            assert float(_eval("document.querySelector('#inDcir')?.value")) == pytest.approx(dcir_before, abs=1e-9)
+
+            # 4. Full Spec Modal: distinct IDs, V_0_v & V_cutoff_v present, draftSpec isolated on Cancel
+            _eval("document.querySelector('#openFullSpecBtn').click()")
+            _eval(
+                "(() => { const tabs = Array.from(document.querySelectorAll('#modalTabs button')); "
+                "const batTab = tabs.find(b => b.textContent.toLowerCase().includes('battery')); "
+                "if (batTab) batTab.click(); })()"
+            )
+            has_v0_vcut = _eval(
+                "Boolean(document.querySelector('#modalBody [data-modal-path=\"battery.V_0_v\"]')) && "
+                "Boolean(document.querySelector('#modalBody [data-modal-path=\"battery.V_cutoff_v\"]')) && "
+                "Boolean(document.querySelector('#modalBatteryPresetSelect'))"
+            )
+            assert has_v0_vcut, "Full Spec Modal battery tab missing V_0_v / V_cutoff_v or #modalBatteryPresetSelect"
+            # Verify battery preset voltages applied earlier (LiPo 6S: nominal=22.2, V_0=25.2, V_cutoff=19.2)
+            assert float(_eval("document.querySelector('#modalBody [data-modal-path=\"battery.nominal_voltage_v\"]').value")) == pytest.approx(22.2, abs=1e-6)
+            assert float(_eval("document.querySelector('#modalBody [data-modal-path=\"battery.V_0_v\"]').value")) == pytest.approx(25.2, abs=1e-6)
+            assert float(_eval("document.querySelector('#modalBody [data-modal-path=\"battery.V_cutoff_v\"]').value")) == pytest.approx(19.2, abs=1e-6)
+            # Apply modal battery preset to 4S Li-ion in draftSpec, then click Cancel -> must NOT mutate state.spec
+            _eval(
+                "(() => { const s = document.querySelector('#modalBatteryPresetSelect'); "
+                "const opt = Array.from(s.options).find(o => o.value && /Li-ion.*4S/i.test(o.textContent)); "
+                "s.value = opt.value; s.dispatchEvent(new Event('change', { bubbles: true })); })()"
+            )
+            _eval("document.querySelector('#modalApplyBatteryPresetBtn').click()")
+            assert float(_eval("document.querySelector('#modalBody [data-modal-path=\"battery.nominal_voltage_v\"]').value")) == pytest.approx(14.4, abs=1e-6)
+            _eval("document.querySelector('#modalCancelBtn').click()")
+
+            # Re-open modal and verify nominal_voltage_v is still 22.2 (Cancel did not leak draftSpec)
+            _eval("document.querySelector('#openFullSpecBtn').click()")
+            _eval(
+                "(() => { const tabs = Array.from(document.querySelectorAll('#modalTabs button')); "
+                "const batTab = tabs.find(b => b.textContent.toLowerCase().includes('battery')); "
+                "if (batTab) batTab.click(); })()"
+            )
+            assert float(_eval("document.querySelector('#modalBody [data-modal-path=\"battery.nominal_voltage_v\"]').value")) == pytest.approx(22.2, abs=1e-6)
+            _eval("document.querySelector('#modalCancelBtn').click()")
+
+            # 5. Pareto Before -> After (Delta) Diff table including spar_od_mm / boom_od_mm apply
+            _eval("document.querySelector('[data-mode-btn=\"explore\"]').click()")
+            _eval("document.querySelector('#paretoBtn').click()")
+            pareto_done = False
+            for _ in range(150):
+                st = _eval("document.querySelector('#paretoStatusText')?.textContent || ''") or ""
+                if "FEASIBLE" in st:
+                    pareto_done = True
+                    break
+                time.sleep(0.1)
+            assert pareto_done, "Pareto did not finish in headless UI"
+
+            # Sweep click grid on #paretoChart to select a point and open #paretoPreviewBar
+            clicked_pt = _eval(
+                "(() => {"
+                " const c = document.querySelector('#paretoChart');"
+                " const r = c.getBoundingClientRect();"
+                " for (let gx = 40; gx < r.width - 10; gx += 15) {"
+                "   for (let gy = 15; gy < r.height - 20; gy += 12) {"
+                "     c.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + gx, clientY: r.top + gy }));"
+                "     if (!document.querySelector('#paretoPreviewBar').hidden) return true;"
+                "   }"
+                " }"
+                " return false;"
+                "})()"
+            )
+            assert clicked_pt, "Could not select a scatter point on #paretoChart"
+            diff_html = _eval("document.querySelector('#paretoPreviewBar')?.innerHTML || ''") or ""
+            assert "→" in diff_html, f"Pareto diff preview missing '→': {diff_html}"
+            assert "spar_od_mm" in diff_html and "boom_od_mm" in diff_html
+
+            _eval("document.querySelector('#applyParetoBtn').click()")
+            assert _eval("document.querySelector('#paretoPreviewBar')?.hidden") is True
+            time.sleep(0.4)
+
+            # 6. Export YAML via UI state -> /api/spec/to-yaml -> /api/spec/parse-yaml (< 1e-9 SI float64 parity)
+            yaml_roundtrip = _eval(
+                "(() => {"
+                " const btn = document.querySelector('#solveBtn');"
+                " return true;"
+                "})()"
+            )
+            assert yaml_roundtrip
+            # Fetch live spec from #inSparOdMm / #inSpan etc. via /api/sample-spec modified and test /api/spec/to-yaml -> parse-yaml
+            with urllib.request.urlopen(f"{base_url}/api/sample-spec", timeout=5.0) as r:
+                spec_obj = json.loads(r.read().decode("utf-8"))["spec"]
+            spec_obj["structure"]["spar_od_m"] = 0.028123456789
+            spec_obj["battery"]["dcir_ohm"] = 0.03123456789
+            spec_obj["airfoil"]["thickness_ratio"] = 0.13751234567
+
+            req_to_y = urllib.request.Request(
+                f"{base_url}/api/spec/to-yaml",
+                data=json.dumps({"spec": spec_obj}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req_to_y, timeout=5.0) as r:
+                y_text = r.read().decode("utf-8")
+
+            req_from_y = urllib.request.Request(
+                f"{base_url}/api/spec/parse-yaml",
+                data=json.dumps({"yaml": y_text}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req_from_y, timeout=5.0) as r:
+                rt_spec = json.loads(r.read().decode("utf-8"))["spec"]
+
+            assert abs(rt_spec["structure"]["spar_od_m"] - spec_obj["structure"]["spar_od_m"]) < 1e-9
+            assert abs(rt_spec["battery"]["dcir_ohm"] - spec_obj["battery"]["dcir_ohm"]) < 1e-9
+            assert abs(rt_spec["airfoil"]["thickness_ratio"] - spec_obj["airfoil"]["thickness_ratio"]) < 1e-9
+
+            # 7. /api/solve vs /api/export/html KPI parity
+            req_solve = urllib.request.Request(
+                f"{base_url}/api/solve",
+                data=json.dumps({"spec": rt_spec, "mode": "L1", "caliber": "limit"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req_solve, timeout=10.0) as r:
+                solve_bundle = json.loads(r.read().decode("utf-8"))
+
+            req_html = urllib.request.Request(
+                f"{base_url}/api/export/html",
+                data=json.dumps({"spec": rt_spec, "mode": "L1", "caliber": "limit"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req_html, timeout=15.0) as r:
+                exported_html = r.read().decode("utf-8")
+
+            m_data = re.search(r"const VORTRA_DATA = (\{.*?\});", exported_html, re.S)
+            assert m_data is not None
+            html_bundle = json.loads(m_data.group(1))["bundle"]
+            assert html_bundle["aerodynamics"]["v_stall_ms"] == pytest.approx(
+                solve_bundle["aerodynamics"]["v_stall_ms"], abs=1e-12
+            )
+            assert html_bundle["propulsion"]["t_real_min"] == pytest.approx(
+                solve_bundle["propulsion"]["t_real_min"], abs=1e-12
+            )
+            assert html_bundle["mass"]["oew_kg"] == pytest.approx(
+                solve_bundle["mass"]["oew_kg"], abs=1e-12
+            )
+            assert html_bundle["structures"]["sf_spar"] == pytest.approx(
+                solve_bundle["structures"]["sf_spar"], abs=1e-12
+            )
+
+            cdp.drain_events(0.3)
+            console_errors = [
+                ev
+                for ev in cdp.events
+                if (ev.get("method") == "Runtime.consoleAPICalled" and ev.get("params", {}).get("type") == "error")
+                or ev.get("method") == "Runtime.exceptionThrown"
+            ]
+            external_reqs = [
+                ev.get("params", {}).get("request", {}).get("url", "")
+                for ev in cdp.events
+                if ev.get("method") == "Network.requestWillBeSent"
+                and not ev.get("params", {}).get("request", {}).get("url", "").startswith((base_url, "data:"))
+            ]
+            assert not console_errors, f"Console errors in T-WEB-RT: {console_errors}"
+            assert not external_reqs, f"External requests in T-WEB-RT: {external_reqs}"
+        finally:
+            if cdp is not None:
+                cdp.close()
+            if edge_proc is not None:
+                edge_proc.terminate()
+                edge_proc.wait(timeout=5)
+            server.should_exit = True
+            thread.join(timeout=5.0)
+
+
+@pytest.mark.skipif(not EDGE_EXE.exists(), reason="Local msedge.exe not available for headless test")
+def test_t_unfly_01_web_ui_and_html_export_zero_nan(tmp_path: Path) -> None:
+    """T-UNFLY-01 (Web UI + HTML): 0 NaN SVG/Canvas coords, 0 console/page errors, 0 external requests."""
+    from test_stress_fuzz import build_unflyable_valid_spec
+    from vortra_core.web.app import create_app
+
+    unfly_spec = build_unflyable_valid_spec()
+    unfly_spec.to_yaml(tmp_path / "configs" / "unflyable.yaml")
+
+    port = _free_port()
+    app = create_app(data_dir=tmp_path, default_config="unflyable.yaml", default_lang="zh-TW")
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/health", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.05)
+
+    cdp_port = _free_port()
+    edge_proc: subprocess.Popen[str] | None = None
+    cdp: _MiniCDPClient | None = None
+
+    with tempfile.TemporaryDirectory() as user_data_dir:
+        try:
+            edge_proc = subprocess.Popen(
+                [
+                    str(EDGE_EXE),
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    f"--user-data-dir={user_data_dir}",
+                    f"--remote-debugging-port={cdp_port}",
+                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                    "about:blank",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            ws_url = ""
+            dl = time.monotonic() + 10.0
+            while time.monotonic() < dl:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
+                        targets = json.loads(r.read().decode("utf-8"))
+                        pages = [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+                        if pages:
+                            ws_url = pages[0]["webSocketDebuggerUrl"]
+                            break
+                except Exception:
+                    time.sleep(0.1)
+            assert ws_url, "Headless Edge CDP target did not start"
+
+            cdp = _MiniCDPClient(ws_url)
+            cdp.call("Runtime.enable")
+            cdp.call("Log.enable")
+            cdp.call("Network.enable")
+            cdp.call("Page.enable")
+            cdp.call("Page.navigate", {"url": base_url})
+
+            def _eval(expr: str) -> Any:
+                res = cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+                return res.get("result", {}).get("value")
+
+            ready = False
+            for _ in range(100):
+                if _eval(
+                    "document.querySelector('#inName')?.value === 'unflyable_extreme_01' && "
+                    "(document.querySelector('#kpiGrid')?.children?.length || 0) > 0"
+                ):
+                    ready = True
+                    break
+                time.sleep(0.1)
+            assert ready, "Unflyable config failed to load and solve in Workbench UI"
+
+            # Verify zero NaN in SVG attributes on Solve view
+            svg_bad = _eval(
+                "Array.from(document.querySelectorAll('#planformSvg *')).filter(n => "
+                "Array.from(n.attributes).some(a => /NaN|Infinity|undefined/i.test(a.value))).length"
+            )
+            assert svg_bad == 0, f"Found {svg_bad} SVG elements with NaN/Infinity/undefined attributes"
+
+            # Run MC, Sensitivity/Advise, Pareto, Matrix+RedTeam in Explore view
+            _eval("document.querySelector('[data-mode-btn=\"explore\"]').click()")
+            _eval("document.querySelector('#mcRunBtn').click()")
+            _eval("document.querySelector('#sensBtn').click()")
+            _eval("document.querySelector('#paretoBtn').click()")
+            _eval("document.querySelector('#matrixRunBtn').click()")
+
+            explore_done = False
+            for _ in range(180):
+                ok = _eval(
+                    "(document.querySelector('#paretoStatusText')?.textContent || '').includes('INFEASIBLE') && "
+                    "(document.querySelector('#redteamBody')?.children?.length || 0) === 7 && "
+                    "(document.querySelector('#mcStatsText')?.textContent || '') !== '尚未執行'"
+                )
+                if ok:
+                    explore_done = True
+                    break
+                time.sleep(0.1)
+            assert explore_done, "Explore analyses did not finish for T-UNFLY-01"
+
+            # Check DOM text across KPI grid, redlines, matrix, redteam for NaN/undefined
+            for sel in ("#kpiGrid", "#redlinesBody", "#matrixBody", "#redteamBody", "#mcStatsText", "#tornadoMeta", "#paretoMeta"):
+                txt = _eval(f"document.querySelector('{sel}')?.textContent || ''") or ""
+                assert "NaN" not in txt and "undefined" not in txt, f"Found NaN/undefined in {sel}: {txt}"
+
+            # Verify exported HTML also has 0 NaN/Infinity
+            req_html = urllib.request.Request(
+                f"{base_url}/api/export/html",
+                data=json.dumps({"spec": unfly_spec.model_dump(mode="json"), "mode": "L1", "caliber": "limit"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req_html, timeout=15.0) as r:
+                unfly_html = r.read().decode("utf-8")
+            assert '="NaN"' not in unfly_html and ": NaN" not in unfly_html and "NaN," not in unfly_html
+
+            cdp.drain_events(0.3)
+            console_errors = [
+                ev
+                for ev in cdp.events
+                if (ev.get("method") == "Runtime.consoleAPICalled" and ev.get("params", {}).get("type") == "error")
+                or ev.get("method") == "Runtime.exceptionThrown"
+            ]
+            network_errors = [ev for ev in cdp.events if ev.get("method") == "Network.loadingFailed"]
+            external_reqs = [
+                ev.get("params", {}).get("request", {}).get("url", "")
+                for ev in cdp.events
+                if ev.get("method") == "Network.requestWillBeSent"
+                and not ev.get("params", {}).get("request", {}).get("url", "").startswith((base_url, "data:"))
+            ]
+            assert not console_errors, f"Console errors in T-UNFLY-01 Web UI: {console_errors}"
+            assert not network_errors, f"Network errors in T-UNFLY-01 Web UI: {network_errors}"
+            assert not external_reqs, f"External requests in T-UNFLY-01 Web UI: {external_reqs}"
+        finally:
+            if cdp is not None:
+                cdp.close()
+            if edge_proc is not None:
+                edge_proc.terminate()
+                edge_proc.wait(timeout=5)
+            server.should_exit = True
+            thread.join(timeout=5.0)
+

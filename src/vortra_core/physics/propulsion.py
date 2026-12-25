@@ -224,6 +224,7 @@ def compute_takeoff_roll(
     z_cg_m: float | np.ndarray,
     rho_kg_m3: float | np.ndarray,
     fidelity: FidelityLevel = "L1",
+    raise_on_unachievable: bool = True,
 ) -> float | np.ndarray:
     """Compute takeoff ground roll distance S_g (L0 or L1 with ground-effect drag)."""
     scalar = is_scalar_value(w_act_kg) and is_scalar_value(thrust_to_n) and is_scalar_value(mu_roll)
@@ -235,7 +236,11 @@ def compute_takeoff_roll(
     clm = require_positive(cl_max_eff, "cl_max_eff")
     c_d0 = require_nonneg(cd0, "cd0")
     vlof = require_positive(v_lof_ms, "v_lof_ms")
-    t_eff = require_positive(thrust_to_n, "thrust_to_n")
+    t_eff = (
+        as_float64(thrust_to_n, "thrust_to_n")
+        if not raise_on_unachievable
+        else require_positive(thrust_to_n, "thrust_to_n")
+    )
     mu = require_nonneg(mu_roll, "mu_roll")
     zcg = require_positive(z_cg_m, "z_cg_m")
     rho = require_positive(rho_kg_m3, "rho_kg_m3")
@@ -251,10 +256,16 @@ def compute_takeoff_roll(
 
     drag_07 = 0.5 * rho * ((0.7 * vlof) ** 2) * sw * cd_to
     net_force = t_eff - (drag_07 + mu * weight_n)
-    if bool(np.any(net_force <= 0.0)):
+    unachievable = (t_eff <= 0.0) | (net_force <= 0.0)
+    if bool(np.any(unachievable)) and raise_on_unachievable:
         raise PhysicsDomainError("Takeoff net accelerating force <= 0; aircraft cannot reach V_LOF")
 
-    s_g = (1.44 * (weight_n**2)) / (G0_MS2 * rho * sw * clm * net_force)
+    safe_net = np.where(unachievable, 1.0, net_force)
+    s_g = np.where(
+        unachievable,
+        9999.0,
+        (1.44 * (weight_n**2)) / (G0_MS2 * rho * sw * clm * safe_net),
+    )
     return maybe_scalar(s_g, scalar)
 
 
@@ -355,7 +366,9 @@ def compute_propulsion_batch(
             j_cr = as_float64(cr_eval["advance_ratio_j"], "advance_ratio_j")
             eta_p_raw = as_float64(cr_eval["eta_p"], "eta_p")
             if bool(np.any(eta_p_raw <= 0.0)):
-                raise PhysicsDomainError("Propeller efficiency eta_p <= 0 at cruise advance ratio")
+                if raise_on_collapse:
+                    raise PhysicsDomainError("Propeller efficiency eta_p <= 0 at cruise advance ratio")
+                eta_p_raw = np.where(eta_p_raw <= 0.0, 1e-4, eta_p_raw)
             eta_p_cr = eta_p_raw * (ep_nom / base_eta_p)
             eta_tot_cr = eta_p_cr * eem
             thrust_cr = as_float64(cr_eval["thrust_n"], "thrust_cruise_n")
@@ -384,7 +397,9 @@ def compute_propulsion_batch(
             )
             eta_p_cr = _analytical_eta_p(j_cr, j0, j_peak, ep_nom)
             if bool(np.any(eta_p_cr <= 0.0)):
-                raise PhysicsDomainError("Propeller efficiency eta_p <= 0 at cruise advance ratio")
+                if raise_on_collapse:
+                    raise PhysicsDomainError("Propeller efficiency eta_p <= 0 at cruise advance ratio")
+                eta_p_cr = np.where(eta_p_cr <= 0.0, 1e-4, eta_p_cr)
             eta_tot_cr = eta_p_cr * eem
             thrust_cr = ct_cr * rho * (n_rps**2) * (d_prop**4)
             thrust_to = ct_to * rho * (n_rps**2) * (d_prop**4)
@@ -398,14 +413,19 @@ def compute_propulsion_batch(
     )
 
     if fidelity == "L0":
+        i_cr_arr = np.asarray(i_cr, dtype=np.float64)
+        coll_cr_arr = np.asarray(coll_cr, dtype=bool)
+        bad_cr = coll_cr_arr | (~np.isfinite(i_cr_arr)) | (i_cr_arr <= 0.0)
+        safe_i_cr = np.where(bad_cr, 1.0, i_cr_arr)
         t_real_min = traub_closed_form_endurance_min(
             capacity_ah=capacity_ah,
-            current_a=i_cr,
+            current_a=safe_i_cr,
             peukert_n=peukert_n,
             peukert_rt_h=peukert_rt_h,
             dod=dod,
         )
-        v_collapse = np.asarray(coll_cr, dtype=bool)
+        t_real_min = np.where(bad_cr, np.nan, np.asarray(t_real_min, dtype=np.float64))
+        v_collapse = coll_cr_arr
     else:
         step_res = traub_coupled_stepping(
             v0_v=v0_v,
@@ -419,6 +439,7 @@ def compute_propulsion_batch(
             dod=dod,
             dt_s=1.0,
             raise_on_collapse=raise_on_collapse,
+            allow_all_collapse=not raise_on_collapse,
         )
         t_real_min = step_res["t_real_min"]
         v_collapse = np.asarray(step_res["voltage_collapse"], dtype=bool) | np.asarray(coll_cr, dtype=bool)
@@ -451,6 +472,7 @@ def compute_propulsion_batch(
         z_cg_m=z_cg_m,
         rho_kg_m3=rho,
         fidelity=fidelity,
+        raise_on_unachievable=raise_on_collapse,
     )
     s_g_grass = compute_takeoff_roll(
         w_act_kg=w_act_kg,
@@ -466,6 +488,7 @@ def compute_propulsion_batch(
         z_cg_m=z_cg_m,
         rho_kg_m3=rho,
         fidelity=fidelity,
+        raise_on_unachievable=raise_on_collapse,
     )
 
     # Climb rate S0 at MTOW_des
@@ -504,6 +527,7 @@ def compute_propulsion(
     mass_cg: dict[str, float],
     aero: dict[str, Any],
     fidelity: FidelityLevel = "L1",
+    raise_on_collapse: bool = True,
     prop_plugin: PropulsionPlugin | None = None,
 ) -> dict[str, Any]:
     """High-level propulsion + battery wrapper for AircraftSpec."""
@@ -561,6 +585,6 @@ def compute_propulsion(
         dod=spec.battery.dod,
         go_around_ocv_v=spec.battery.go_around_ocv_v,
         fidelity=fidelity,
-        raise_on_collapse=True,
+        raise_on_collapse=raise_on_collapse,
         prop_plugin=plugin,
     )

@@ -49,6 +49,8 @@ SUPPORTED_MC_PARAMETERS: frozenset[str] = frozenset(
         "cardboard_scale",
         "cardboard_d11_nm",
         "cardboard_coating_factor",
+        "rigid_t_skin_m",
+        "rigid_tau_allow_pa",
         "relative_humidity_pct",
         "d_pin_m",
         "spar_xc_pa",
@@ -195,6 +197,9 @@ def _estimate_epoxy_coating_mass_kg(spec: AircraftSpec) -> float:
         volume_v=spec.tail.volume_v,
         arm_h_m=spec.tail.arm_h_m,
         arm_v_m=spec.tail.arm_v_m,
+        tail_type=spec.tail.tail_type,
+        v_tail_dihedral_deg=spec.tail.v_tail_dihedral_deg,
+        winglet_area_m2=spec.tail.winglet_area_m2,
     )
     mass_cg = compute_mass_cg(spec, geom, caliber="limit")
     return max(0.05, 0.15 * float(mass_cg["m_wing_kg"]))
@@ -284,6 +289,11 @@ def evaluate_batch_hard_redlines(
 ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """Evaluate all 15 locked hard redlines + voltage collapse over vectorized solve_batch output."""
     m = spec.mission
+    is_tailless = spec.tail.tail_type == "tailless"
+    is_rigid_skin = spec.structure.skin_mode == "composite_or_rigid"
+    sm_c1_lo, sm_c1_hi = (0.05, 0.12) if is_tailless else (0.08, 0.15)
+    sm_c3_lo, sm_c3_hi = (0.05, 0.15) if is_tailless else (0.08, 0.18)
+
     collapsed = np.atleast_1d(np.asarray(batch_res["voltage_collapse"], dtype=bool))
     n = collapsed.shape[0]
 
@@ -294,14 +304,12 @@ def evaluate_batch_hard_redlines(
         "OEW": _vec("oew_kg") <= m.oew_max_kg,
         "MTOW": _vec("w_act_kg") <= m.mtow_limit_kg,
         "V_s": _vec("v_stall_ms") <= m.v_stall_req_ms,
-        "SM_C1": (_vec("sm_c1") >= 0.08) & (_vec("sm_c1") <= 0.15),
-        "SM_C3": (_vec("sm_c3") >= 0.08) & (_vec("sm_c3") <= 0.18),
+        "SM_C1": (_vec("sm_c1") >= sm_c1_lo) & (_vec("sm_c1") <= sm_c1_hi),
+        "SM_C3": (_vec("sm_c3") >= sm_c3_lo) & (_vec("sm_c3") <= sm_c3_hi),
         "SF_spar": _vec("sf_spar") >= 2.0,
         "SF_buck": _vec("sf_buck") >= 1.50,
-        "theta_boom": _vec("theta_boom_deg") <= 2.0,
-        "SF_boom": _vec("sf_boom") >= 2.0,
-        "SF_skin,80": _vec("sf_skin_80") >= 2.0,
-        "SF_skin,90": _vec("sf_skin_90") >= 2.0,
+        "theta_boom": np.ones(n, dtype=bool) if is_tailless else (_vec("theta_boom_deg") <= 2.0),
+        "SF_boom": np.ones(n, dtype=bool) if is_tailless else (_vec("sf_boom") >= 2.0),
         "SF_joints": _vec("sf_joints") >= 2.0,
         "F_rail": _vec("f_rail_n") <= spec.joints.rail_limit_n,
         "I_sag,pk": (~collapsed) & (_vec("i_sag_pk_a") <= spec.battery.i_max_a),
@@ -309,6 +317,12 @@ def evaluate_batch_hard_redlines(
         & np.isfinite(_vec("t_real_min"))
         & (_vec("t_real_min") >= m.endurance_req_min),
     }
+    if is_rigid_skin:
+        checks["SF_skin,rigid"] = _vec("sf_skin_80") >= 2.0
+        checks["SF_skin,90"] = np.ones(n, dtype=bool)
+    else:
+        checks["SF_skin,80"] = _vec("sf_skin_80") >= 2.0
+        checks["SF_skin,90"] = _vec("sf_skin_90") >= 2.0
 
     overall = ~collapsed
     for mask in checks.values():

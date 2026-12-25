@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import math
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -305,11 +306,16 @@ def compute_propulsion_batch(
     peukert_rt_h: float,
     dod: float | np.ndarray,
     go_around_ocv_v: float,
+    n_motors: int = 1,
     fidelity: FidelityLevel = "L1",
     raise_on_collapse: bool = True,
     prop_plugin: PropulsionPlugin | None = None,
 ) -> dict[str, Any]:
     """Vectorized propulsion + battery mission performance kernel."""
+    if isinstance(n_motors, bool) or not isinstance(n_motors, Integral) or int(n_motors) < 1:
+        raise PhysicsValidationError(f"n_motors must be an integer >= 1, got {n_motors!r}")
+    n_mot = int(n_motors)
+
     scalar = all(
         is_scalar_value(v)
         for v in (
@@ -351,13 +357,23 @@ def compute_propulsion_batch(
     rho = require_positive(rho_kg_m3, "rho_kg_m3")
 
     warnings: list[Any] = []
+    if fidelity != "L0":
+        warnings.extend(
+            check_equation_bounds(
+                "L1_MULTI_MOTOR_COUPLED",
+                {"n_motors": float(n_mot)},
+                subsystem="propulsion",
+            )
+        )
     if fidelity == "L0":
         eta_p_cr = ep_nom
         eta_tot_cr = eta_p_cr * eem
         n_rps = rpm_nominal / 60.0
         j_cr = v_cr / (n_rps * diameter_m)
-        thrust_cr = 0.65 * t0
-        thrust_to = 0.82 * t0
+        thrust_cr_each = 0.65 * t0
+        thrust_to_each = 0.82 * t0
+        thrust_cr = n_mot * thrust_cr_each
+        thrust_to = n_mot * thrust_to_each
     else:
         if prop_plugin is not None:
             base_eta_p = getattr(prop_plugin, "eta_p_nom", 1.0)
@@ -371,8 +387,10 @@ def compute_propulsion_batch(
                 eta_p_raw = np.where(eta_p_raw <= 0.0, 1e-4, eta_p_raw)
             eta_p_cr = eta_p_raw * (ep_nom / base_eta_p)
             eta_tot_cr = eta_p_cr * eem
-            thrust_cr = as_float64(cr_eval["thrust_n"], "thrust_cruise_n")
-            thrust_to = as_float64(to_eval["thrust_n"], "thrust_takeoff_n")
+            thrust_cr_each = as_float64(cr_eval["thrust_n"], "thrust_cruise_n")
+            thrust_to_each = as_float64(to_eval["thrust_n"], "thrust_takeoff_n")
+            thrust_cr = n_mot * thrust_cr_each
+            thrust_to = n_mot * thrust_to_each
             warnings.extend(cr_eval.get("warnings", []))
             warnings.extend(to_eval.get("warnings", []))
         else:
@@ -401,8 +419,10 @@ def compute_propulsion_batch(
                     raise PhysicsDomainError("Propeller efficiency eta_p <= 0 at cruise advance ratio")
                 eta_p_cr = np.where(eta_p_cr <= 0.0, 1e-4, eta_p_cr)
             eta_tot_cr = eta_p_cr * eem
-            thrust_cr = ct_cr * rho * (n_rps**2) * (d_prop**4)
-            thrust_to = ct_to * rho * (n_rps**2) * (d_prop**4)
+            thrust_cr_each = ct_cr * rho * (n_rps**2) * (d_prop**4)
+            thrust_to_each = ct_to * rho * (n_rps**2) * (d_prop**4)
+            thrust_cr = n_mot * thrust_cr_each
+            thrust_to = n_mot * thrust_to_each
             warnings.extend(
                 check_equation_bounds("L1_PROP_J_CURVE", {"advance_ratio": j_cr}, subsystem="propulsion")
             )
@@ -450,13 +470,22 @@ def compute_propulsion_batch(
     r_real_km = t_real_arr * 60.0 * v_cr / 1000.0
 
     # Go-around peak power & DCIR sag current
-    p_pk = (t0 * v_cr * go_around_thrust_factor) / eta_tot_cr + p_av + servo_stall_power_w
+    p_pk = (n_mot * t0 * v_cr * go_around_thrust_factor) / eta_tot_cr + p_av + servo_stall_power_w
     i_sag_pk, coll_sag = solve_dcir_current(
         go_around_ocv_v, dcir_ohm, p_pk, raise_on_collapse=raise_on_collapse
     )
     v_collapse = v_collapse | np.asarray(coll_sag, dtype=bool)
     i_sag_arr = np.asarray(i_sag_pk, dtype=np.float64)
-    esc_min_a = np.ceil((1.25 * i_sag_arr) / 5.0) * 5.0
+    if n_mot == 1:
+        esc_min_a = np.ceil((1.25 * i_sag_arr) / 5.0) * 5.0
+    else:
+        v_term_sag = np.maximum(
+            as_float64(v_cutoff_v, "v_cutoff_v"),
+            as_float64(go_around_ocv_v, "go_around_ocv_v") - i_sag_arr * as_float64(dcir_ohm, "dcir_ohm"),
+        )
+        p_motor_pk = (t0 * v_cr * go_around_thrust_factor) / eta_tot_cr
+        i_motor_sag_pk = p_motor_pk / v_term_sag
+        esc_min_a = np.ceil((1.25 * i_motor_sag_pk) / 5.0) * 5.0
 
     s_g_asph = compute_takeoff_roll(
         w_act_kg=w_act_kg,
@@ -498,8 +527,16 @@ def compute_propulsion_batch(
     cd_des = require_nonneg(cd0, "cd0") + (cl_des**2) / (math.pi * require_positive(aspect_ratio, "aspect_ratio") * require_positive(oswald_e, "oswald_e"))
     drag_des = q_cr * require_positive(s_w_m2, "s_w_m2") * cd_des
     roc_s0 = (thrust_cr - drag_des) * v_cr / (w_des * G0_MS2)
+    oei_thrust_margin: float | np.ndarray | None
+    if n_mot >= 2:
+        oei_margin_arr = ((n_mot - 1) * np.asarray(thrust_cr_each, dtype=np.float64)) / d_cr
+        oei_thrust_margin = maybe_scalar(oei_margin_arr, scalar)
+    else:
+        oei_thrust_margin = None
 
     return {
+        "n_motors": n_mot,
+        "oei_thrust_margin": oei_thrust_margin,
         "eta_p_cruise": maybe_scalar(np.asarray(eta_p_cr, dtype=np.float64), scalar),
         "eta_tot_cruise": maybe_scalar(np.asarray(eta_tot_cr, dtype=np.float64), scalar),
         "advance_ratio_j": maybe_scalar(np.asarray(j_cr, dtype=np.float64), scalar),
@@ -584,6 +621,7 @@ def compute_propulsion(
         peukert_rt_h=spec.battery.peukert_rt_h,
         dod=spec.battery.dod,
         go_around_ocv_v=spec.battery.go_around_ocv_v,
+        n_motors=spec.propulsion.n_motors,
         fidelity=fidelity,
         raise_on_collapse=raise_on_collapse,
         prop_plugin=plugin,

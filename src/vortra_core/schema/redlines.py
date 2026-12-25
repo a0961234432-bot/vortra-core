@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from vortra_core.schema.aircraft import AircraftSpec
     from vortra_core.schema.results import SolveBundle
 
-RedlineStatus = Literal["PASS", "WARN", "FAIL"]
+RedlineStatus = Literal["PASS", "WARN", "FAIL", "N/A"]
 RedlineTier = Literal["hard", "diagnostic"]
 
 
@@ -118,9 +118,37 @@ def _band(
     )
 
 
+def _na(
+    name: str,
+    symbol: str,
+    value: float,
+    threshold_label: str,
+    unit: str,
+    tier: RedlineTier,
+    note: str = "",
+) -> RedlineCheck:
+    return RedlineCheck(
+        name=name,
+        symbol=symbol,
+        tier=tier,
+        value=float(value),
+        unit=unit,
+        threshold=threshold_label,
+        passed=True,
+        status="N/A",
+        margin=0.0,
+        note=note,
+    )
+
+
 def evaluate_redlines(spec: AircraftSpec, bundle: SolveBundle) -> RedlineReport:
-    """Evaluate all 15 locked hard redlines and 7 diagnostic targets."""
+    """Evaluate all 15 locked hard redlines and topology-aware diagnostic targets."""
     m = spec.mission
+    is_tailless = spec.tail.tail_type == "tailless"
+    is_rigid_skin = spec.structure.skin_mode == "composite_or_rigid"
+    sm_c1_lo, sm_c1_hi = (0.05, 0.12) if is_tailless else (0.08, 0.15)
+    sm_c3_lo, sm_c3_hi = (0.05, 0.15) if is_tailless else (0.08, 0.18)
+
     t_real_check = _ge(
         "Real Flight Endurance",
         "t_real",
@@ -136,6 +164,77 @@ def evaluate_redlines(spec: AircraftSpec, bundle: SolveBundle) -> RedlineReport:
                 "status": "FAIL",
                 "note": "Voltage collapse occurred; endurance invalid",
             }
+        )
+
+    theta_boom_check = (
+        _na(
+            "Tail Boom Twist Angle",
+            "theta_boom",
+            bundle.structures.theta_boom_deg,
+            "N/A (tailless)",
+            "deg",
+            "hard",
+            note="N/A (tailless)",
+        )
+        if is_tailless
+        else _le("Tail Boom Twist Angle", "theta_boom", bundle.structures.theta_boom_deg, 2.0, "deg", "hard")
+    )
+    sf_boom_check = (
+        _na(
+            "Tail Boom Tsai-Hill SF",
+            "SF_boom",
+            bundle.structures.sf_boom,
+            "N/A (tailless)",
+            "-",
+            "hard",
+            note="N/A (tailless)",
+        )
+        if is_tailless
+        else _ge("Tail Boom Tsai-Hill SF", "SF_boom", bundle.structures.sf_boom, 2.0, "-", "hard")
+    )
+
+    if is_rigid_skin:
+        sf_rigid_val = (
+            bundle.structures.sf_skin_rigid
+            if bundle.structures.sf_skin_rigid is not None
+            else bundle.structures.sf_skin_80
+        )
+        skin_primary_check = _ge(
+            "Rigid Skin Shear/Buckling SF",
+            "SF_skin,rigid",
+            sf_rigid_val,
+            2.0,
+            "-",
+            "hard",
+            note=f"confidence_tier={spec.rigid_skin.confidence_tier}",
+        )
+        skin_secondary_check = _na(
+            "Skin Hygrothermal SF (RH 90%)",
+            "SF_skin,90",
+            bundle.structures.sf_skin_90,
+            "N/A (rigid skin)",
+            "-",
+            "hard",
+            note="N/A (rigid skin)",
+        )
+    else:
+        skin_primary_check = _ge(
+            "Corrugated Skin SF (RH 80%)",
+            "SF_skin,80",
+            bundle.structures.sf_skin_80,
+            2.0,
+            "-",
+            "hard",
+        )
+        skin_secondary_check = _ge(
+            "Corrugated Skin SF (RH 90%, uncoated)",
+            "SF_skin,90",
+            bundle.structures.sf_skin_90,
+            2.0,
+            "-",
+            "hard",
+            warn_on_fail=True,
+            note="Requires moisture barrier coating if < 2.0",
         )
 
     hard: list[RedlineCheck] = [
@@ -160,8 +259,8 @@ def evaluate_redlines(spec: AircraftSpec, bundle: SolveBundle) -> RedlineReport:
             "Static Margin Loaded (C1)",
             "SM_C1",
             bundle.stability.sm_c1,
-            0.08,
-            0.15,
+            sm_c1_lo,
+            sm_c1_hi,
             "MAC",
             "hard",
         ),
@@ -169,8 +268,8 @@ def evaluate_redlines(spec: AircraftSpec, bundle: SolveBundle) -> RedlineReport:
             "Static Margin Empty (C3)",
             "SM_C3",
             bundle.stability.sm_c3,
-            0.08,
-            0.18,
+            sm_c3_lo,
+            sm_c3_hi,
             "MAC",
             "hard",
         ),
@@ -183,19 +282,10 @@ def evaluate_redlines(spec: AircraftSpec, bundle: SolveBundle) -> RedlineReport:
             "-",
             "hard",
         ),
-        _le("Tail Boom Twist Angle", "theta_boom", bundle.structures.theta_boom_deg, 2.0, "deg", "hard"),
-        _ge("Tail Boom Tsai-Hill SF", "SF_boom", bundle.structures.sf_boom, 2.0, "-", "hard"),
-        _ge("Corrugated Skin SF (RH 80%)", "SF_skin,80", bundle.structures.sf_skin_80, 2.0, "-", "hard"),
-        _ge(
-            "Corrugated Skin SF (RH 90%, uncoated)",
-            "SF_skin,90",
-            bundle.structures.sf_skin_90,
-            2.0,
-            "-",
-            "hard",
-            warn_on_fail=True,
-            note="Requires moisture barrier coating if < 2.0",
-        ),
+        theta_boom_check,
+        sf_boom_check,
+        skin_primary_check,
+        skin_secondary_check,
         _ge("Bolted/Printed Joints SF", "SF_joints", bundle.structures.sf_joints, 2.0, "-", "hard"),
         _le(
             "Belly Payload Rail Limit Load",
@@ -269,6 +359,18 @@ def evaluate_redlines(spec: AircraftSpec, bundle: SolveBundle) -> RedlineReport:
             "diagnostic",
         ),
     ]
+    if spec.propulsion.n_motors >= 2:
+        diag.append(
+            _ge(
+                "OEI Cruise Thrust Margin",
+                "OEI_margin",
+                float(bundle.propulsion.oei_thrust_margin or 0.0),
+                1.0,
+                "-",
+                "diagnostic",
+                note=f"n_motors={spec.propulsion.n_motors}",
+            )
+        )
 
     hard_passed = all(c.passed for c in hard)
     open_warns = [f"{c.symbol}={c.value:.4g} ({c.threshold})" for c in [*hard, *diag] if c.status == "WARN"]

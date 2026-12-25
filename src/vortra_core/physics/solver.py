@@ -131,6 +131,7 @@ _KPI_SUBSYSTEM_HINT: dict[str, str] = {
     "sf_skin_80": "cardboard",
     "sf_skin_90": "cardboard",
     "sf_skin_env": "cardboard",
+    "sf_skin_rigid": "structures",
     "k_hum_80": "cardboard",
     "k_hum_90": "cardboard",
     "sf_joints": "joints",
@@ -339,7 +340,11 @@ def _solve_single_core(
         volume_v=spec.tail.volume_v,
         arm_h_m=spec.tail.arm_h_m,
         arm_v_m=spec.tail.arm_v_m,
+        tail_type=spec.tail.tail_type,
+        v_tail_dihedral_deg=spec.tail.v_tail_dihedral_deg,
+        winglet_area_m2=spec.tail.winglet_area_m2,
     )
+    all_warnings.extend(geom.get("warnings", []))
 
     mass_cg = compute_mass_cg(spec, geom, caliber=caliber)
 
@@ -506,23 +511,29 @@ def _solve_single_core(
             prop["i_cruise_a"] = float(prop["p_el_cruise_w"]) / max(
                 spec.battery.nominal_voltage_v, 1e-3
             )
+        p_motor_pk_est = (
+            spec.propulsion.static_thrust_n
+            * spec.mission.v_cruise_ms
+            * spec.propulsion.go_around_thrust_factor
+        ) / max(float(prop["eta_tot_cruise"]), 1e-9)
+        p_pk_est = (
+            spec.propulsion.n_motors * p_motor_pk_est
+            + spec.propulsion.avionics_power_w
+            + spec.propulsion.servo_stall_power_w
+        )
         if not math.isfinite(float(prop["i_sag_pk_a"])):
-            p_pk_est = (
-                (
-                    spec.propulsion.static_thrust_n
-                    * spec.mission.v_cruise_ms
-                    * spec.propulsion.go_around_thrust_factor
-                )
-                / max(float(prop["eta_tot_cruise"]), 1e-9)
-                + spec.propulsion.avionics_power_w
-                + spec.propulsion.servo_stall_power_w
-            )
             prop["i_sag_pk_a"] = max(
                 p_pk_est / max(spec.battery.go_around_ocv_v, 1e-3),
                 spec.battery.i_max_a * 1.05,
             )
         if not math.isfinite(float(prop["esc_min_a"])):
-            prop["esc_min_a"] = math.ceil((1.25 * float(prop["i_sag_pk_a"])) / 5.0) * 5.0
+            if spec.propulsion.n_motors == 1:
+                prop["esc_min_a"] = math.ceil((1.25 * float(prop["i_sag_pk_a"])) / 5.0) * 5.0
+            else:
+                i_motor_sag_est = float(prop["i_sag_pk_a"]) * (
+                    p_motor_pk_est / max(p_pk_est, 1e-9)
+                )
+                prop["esc_min_a"] = math.ceil((1.25 * i_motor_sag_est) / 5.0) * 5.0
 
     loads = compute_loads(
         spec=spec,
@@ -546,18 +557,29 @@ def _solve_single_core(
         fidelity_joints=fidelity_map["joints"],
     )
     all_warnings.extend(structs["warnings"])
+    _skin_sync_keys = (
+        "sf_skin_rigid",
+        "sf_skin_80",
+        "sf_skin_90",
+        "sf_skin_env",
+        "sf_skin_ambient",
+    )
+    touched_skin_keys: set[str] = set()
     for sub in ("structures", "cardboard", "joints"):
         if fidelity_map[sub] in ("L2", "L3") and prov.has_l2_data(sub, spec):
             cae_ovr = _load_l2_cae_kv_csv(prov.get_l2_payload(sub, spec))
             structs.update(cae_ovr)
+            touched_skin_keys.update(k for k in cae_ovr if k in _skin_sync_keys)
         if fidelity_map[sub] == "L3":
             sub_ovr = prov.get_l3_overrides(sub, spec)
             structs.update(sub_ovr)
+            touched_skin_keys.update(k for k in sub_ovr if k in _skin_sync_keys)
             applied_kcal[sub] = _apply_kcal(
                 structs, prov.get_k_cal_map(sub, spec), sub, fidelity_map[sub], all_warnings
             )
+            touched_skin_keys.update(k for k in applied_kcal[sub] if k in _skin_sync_keys)
             k_sub = {**sub_ovr, **applied_kcal[sub]}
-            if sub == "cardboard":
+            if sub == "cardboard" and spec.structure.skin_mode != "composite_or_rigid":
                 q_ult = float(structs["q_ult_n_per_m"])
                 n_dry = float(structs["n_xy_cr_dry_n_per_m"])
                 if "k_hum_80" in k_sub and "sf_skin_80" not in k_sub:
@@ -587,6 +609,14 @@ def _solve_single_core(
                     float(structs["sf_petg_xy"]),
                     float(structs["sf_petg_z"]),
                 )
+    if spec.structure.skin_mode == "composite_or_rigid" and touched_skin_keys:
+        synced_sf = float(structs["sf_skin_80"])
+        for candidate in _skin_sync_keys:
+            if candidate in touched_skin_keys and structs.get(candidate) is not None:
+                synced_sf = float(structs[candidate])
+                break
+        for k_sync in _skin_sync_keys:
+            structs[k_sync] = synced_sf
 
     sch = loads["schrenk"]
     bundle = SolveBundle(
@@ -611,6 +641,7 @@ def _solve_single_core(
             s_h_m2=float(geom["s_h"]),
             s_v_m2=float(geom["s_v"]),
             s_exp_ratio=float(geom["s_exp_ratio"]),
+            s_vtail_tot_m2=float(geom.get("s_vtail_tot", 0.0)),
         ),
         mass=MassCGResult(
             caliber=caliber,
@@ -644,6 +675,7 @@ def _solve_single_core(
             cd0_t=float(aero["cd0_t"]),
             cd0_gear_misc=float(aero["cd0_gear_misc"]),
             cd0=float(aero["cd0"]),
+            cd0_boom=float(aero.get("cd0_boom", 0.0)),
             oswald_e=float(aero["oswald_e"]),
             cl_cruise=float(aero["cl_cruise"]),
             cd_cruise=float(aero["cd_cruise"]),
@@ -679,6 +711,12 @@ def _solve_single_core(
             s_g_grass_m=float(prop["s_g_grass_m"]),
             roc_s0_ms=float(prop["roc_s0_ms"]),
             voltage_collapse=bool(prop["voltage_collapse"]),
+            n_motors=int(prop.get("n_motors", spec.propulsion.n_motors)),
+            oei_thrust_margin=(
+                float(prop["oei_thrust_margin"])
+                if prop.get("oei_thrust_margin") is not None
+                else None
+            ),
         ),
         loads=LoadsResult(
             n_gust_vc_pos=float(loads["n_gust_vc_pos"]),
@@ -703,6 +741,7 @@ def _solve_single_core(
                 tip_deflection_m=float(sch["tip_deflection_m"]),
                 wing_twist_deg=float(sch["wing_twist_deg"]),
             ),
+            tail_gust_status=str(loads.get("tail_gust_status", "active")),
         ),
         structures=StructuresResult(
             m_root_ult_nm=float(structs["m_root_ult_nm"]),
@@ -728,6 +767,11 @@ def _solve_single_core(
             sf_skin_90=float(structs["sf_skin_90"]),
             sf_skin_env=float(structs["sf_skin_env"]),
             sf_skin_ambient=float(structs.get("sf_skin_ambient", structs["sf_skin_env"])),
+            sf_skin_rigid=(
+                float(structs["sf_skin_rigid"])
+                if structs.get("sf_skin_rigid") is not None
+                else None
+            ),
             sf_bear=float(structs["sf_bear"]),
             sf_shear_out=float(structs["sf_shear_out"]),
             sf_net_tension=float(structs["sf_net_tension"]),
@@ -848,6 +892,40 @@ def _resolve_input_tier(
     return default_tier
 
 
+_RIGID_SKIN_TAINT_REPLACEMENTS: dict[
+    str, tuple[str, str, str, ProvenanceTier, float, float | None, float | None]
+] = {
+    "cardboard.d11_nm": (
+        "rigid_skin.t_skin_m",
+        "rigid_t_skin_m",
+        "structures",
+        "assumed",
+        1e-5,
+        1e-4,
+        None,
+    ),
+    "cardboard.coating_factor": (
+        "rigid_skin.tau_allow_pa",
+        "rigid_tau_allow_pa",
+        "structures",
+        "assumed",
+        1e5,
+        1e4,
+        None,
+    ),
+}
+
+
+def _get_taint_input_specs(
+    spec: AircraftSpec,
+) -> tuple[tuple[str, str, str, ProvenanceTier, float, float | None, float | None], ...]:
+    if spec.structure.skin_mode != "composite_or_rigid":
+        return _TAINT_INPUT_SPECS
+    return tuple(
+        _RIGID_SKIN_TAINT_REPLACEMENTS.get(entry[0], entry) for entry in _TAINT_INPUT_SPECS
+    )
+
+
 def compute_taint_tracking(
     spec: AircraftSpec,
     base_bundle: SolveBundle,
@@ -858,9 +936,10 @@ def compute_taint_tracking(
 ) -> tuple[float, dict[str, float]]:
     """Compute P734 Taint Tracking % and per-KPI / per-input breakdown via hybrid perturbation."""
     fidelity_map = base_bundle.fidelity_map
+    taint_specs = _get_taint_input_specs(spec)
     tiers = [
         _resolve_input_tier(spec, path, sub, default_tier, fidelity_map)
-        for path, _bkey, sub, default_tier, _floor, _lo, _hi in _TAINT_INPUT_SPECS
+        for path, _bkey, sub, default_tier, _floor, _lo, _hi in taint_specs
     ]
     tier_weights = np.asarray([_PROVENANCE_TAINT_WEIGHT[t] for t in tiers], dtype=np.float64)
 
@@ -871,7 +950,7 @@ def compute_taint_tracking(
 
     unique_lvls = set(fidelity_map.values())
     can_use_batch = len(unique_lvls) == 1 and next(iter(unique_lvls)) in ("L0", "L1")
-    n_inputs = len(_TAINT_INPUT_SPECS)
+    n_inputs = len(taint_specs)
 
     # Sensitivity matrix S[k, i] = |(KPI_k(x_pert_i) - KPI_k(x))| / max(|KPI_k(x)|, 1e-9)
     sens_mat = np.zeros((len(_TAINT_KPI_PATHS), n_inputs), dtype=np.float64)
@@ -890,7 +969,7 @@ def compute_taint_tracking(
     if can_use_batch:
         eff_mode: FidelityLevel = next(iter(unique_lvls))
         ovr: dict[str, np.ndarray] = {}
-        for i, (path, bkey, _sub, _dt, floor, lo, hi) in enumerate(_TAINT_INPUT_SPECS):
+        for i, (path, bkey, _sub, _dt, floor, lo, hi) in enumerate(taint_specs):
             x0 = _get_attr_path(spec, path)
             eff_lo, eff_hi = _effective_bounds(path, lo, hi)
             x_pert = _perturbed_value(x0, floor, eff_lo, eff_hi)
@@ -907,7 +986,7 @@ def compute_taint_tracking(
             diff = np.where(np.isfinite(diff), diff, 0.0)
             sens_mat[k_idx, :] = diff / denom
     else:
-        for i, (path, _bkey, _sub, _dt, floor, lo, hi) in enumerate(_TAINT_INPUT_SPECS):
+        for i, (path, _bkey, _sub, _dt, floor, lo, hi) in enumerate(taint_specs):
             x0 = _get_attr_path(spec, path)
             eff_lo, eff_hi = _effective_bounds(path, lo, hi)
             x_pert = _perturbed_value(x0, floor, eff_lo, eff_hi)
@@ -945,7 +1024,7 @@ def compute_taint_tracking(
         mean_weights = np.full(n_inputs, 1.0 / n_inputs, dtype=np.float64)
 
     overall_taint = float(np.clip(100.0 * float(np.dot(mean_weights, tier_weights)), 0.0, 100.0))
-    for i, (path, _bkey, _sub, _dt, _floor, _lo, _hi) in enumerate(_TAINT_INPUT_SPECS):
+    for i, (path, _bkey, _sub, _dt, _floor, _lo, _hi) in enumerate(taint_specs):
         breakdown[f"input.{path}"] = float(100.0 * mean_weights[i] * tier_weights[i])
         breakdown[f"sensitivity.{path}"] = float(100.0 * mean_weights[i])
 
@@ -1091,12 +1170,16 @@ def solve_batch(
         volume_v=spec.tail.volume_v,
         arm_h_m=spec.tail.arm_h_m,
         arm_v_m=spec.tail.arm_v_m,
+        tail_type=spec.tail.tail_type,
+        v_tail_dihedral_deg=spec.tail.v_tail_dihedral_deg,
+        winglet_area_m2=spec.tail.winglet_area_m2,
     )
     s_w = np.asarray(geom["s_w"], dtype=np.float64)
     c_r = np.asarray(geom["c_r"], dtype=np.float64)
     mac = np.asarray(geom["mac"], dtype=np.float64)
     s_h = np.asarray(geom["s_h"], dtype=np.float64)
     s_v = np.asarray(geom["s_v"], dtype=np.float64)
+    s_vtail_tot = np.asarray(geom["s_vtail_tot"], dtype=np.float64)
     s_exp = np.asarray(geom["s_exp_ratio"], dtype=np.float64)
 
     base_geom = compute_geometry(
@@ -1110,6 +1193,9 @@ def solve_batch(
         volume_v=spec.tail.volume_v,
         arm_h_m=spec.tail.arm_h_m,
         arm_v_m=spec.tail.arm_v_m,
+        tail_type=spec.tail.tail_type,
+        v_tail_dihedral_deg=spec.tail.v_tail_dihedral_deg,
+        winglet_area_m2=spec.tail.winglet_area_m2,
     )
     base_mass = compute_mass_cg(spec, base_geom, caliber=caliber)
 
@@ -1140,15 +1226,25 @@ def solve_batch(
 
     boom_od = _get("boom_od_m", spec.structure.boom_od_m)
     boom_sec_batch = compute_tube_section(boom_od, spec.structure.boom_thickness_m)
+    boom_mult = (
+        0.0
+        if spec.tail.tail_type == "tailless"
+        else (2.0 if spec.structure.boom_layout == "twin_boom" else 1.0)
+    )
     m_boom_batch = (
-        np.asarray(boom_sec_batch["area"], dtype=np.float64)
+        boom_mult
+        * np.asarray(boom_sec_batch["area"], dtype=np.float64)
         * spec.structure.boom_length_m
         * spec.structure.boom_rho_kg_m3
     )
 
     m_wing_diff = m_wing - base_mass["m_wing_kg"]
     m_spar_diff = m_spar_batch - base_mass["m_spar_kg"]
-    m_boom_diff = m_boom_batch - base_mass["m_boom_kg"]
+    m_boom_diff = (
+        np.zeros(n_batch, dtype=np.float64)
+        if spec.tail.tail_type == "tailless"
+        else (m_boom_batch - base_mass["m_boom_kg"])
+    )
     oew_delta = _get("oew_delta_kg", 0.0)
 
     if spec.bom_items:
@@ -1162,11 +1258,15 @@ def solve_batch(
             for it in spec.bom_items
             if it.formula_rule == "spar" and it.measured_mass_kg is None
         ]
-        boom_items = [
-            it
-            for it in spec.bom_items
-            if it.formula_rule == "boom" and it.measured_mass_kg is None
-        ]
+        boom_items = (
+            []
+            if spec.tail.tail_type == "tailless"
+            else [
+                it
+                for it in spec.bom_items
+                if it.formula_rule == "boom" and it.measured_mass_kg is None
+            ]
+        )
         wing_count = len(wing_items)
         spar_count = len(spar_items)
         boom_count = len(boom_items)
@@ -1270,6 +1370,11 @@ def solve_batch(
         mu_pa_s=mu,
         a_ms=a_sound,
         fidelity=mode,
+        tail_type=spec.tail.tail_type,
+        s_vtail_tot_m2=s_vtail_tot if spec.tail.tail_type == "v_tail" else None,
+        boom_layout=spec.structure.boom_layout,
+        boom_od_m=boom_od,
+        boom_length_m=spec.structure.boom_length_m,
     )
 
     x_w_qc = np.where(
@@ -1306,6 +1411,9 @@ def solve_batch(
         eta_af_t=spec.tail.eta_af_t,
         mach=v_cr / a_sound,
         fidelity=mode,
+        s_h_m2=s_h,
+        arm_v_m=spec.tail.arm_v_m,
+        tail_type=spec.tail.tail_type,
     )
 
     eta_p_nom = _get("eta_p_nom", spec.propulsion.eta_p) * _get("eta_tot_scale", 1.0)
@@ -1348,6 +1456,7 @@ def solve_batch(
         peukert_rt_h=spec.battery.peukert_rt_h,
         dod=spec.battery.dod,
         go_around_ocv_v=spec.battery.go_around_ocv_v,
+        n_motors=spec.propulsion.n_motors,
         fidelity=mode,
         raise_on_collapse=raise_on_collapse,
     )
@@ -1376,6 +1485,7 @@ def solve_batch(
         sf_ult=spec.structure.sf_ult,
         u_de_vc_ms=spec.structure.gust_u_de_vc_ms,
         u_de_vd_ms=spec.structure.gust_u_de_vd_ms,
+        tail_type=spec.tail.tail_type,
     )
     n_ult_applied = (
         np.full(n_batch, spec.structure.n_lim_pos * spec.structure.sf_ult, dtype=np.float64)
@@ -1410,6 +1520,8 @@ def solve_batch(
     rh_pct = _get("relative_humidity_pct", spec.mission.relative_humidity_pct)
     d_pin = _get("d_pin_m", spec.joints.d_pin_m)
     t_joint = spec.joints.t_joint_m if spec.joints.t_joint_m is not None else spar_thick
+    rigid_t_skin_m = _get("rigid_t_skin_m", spec.rigid_skin.t_skin_m)
+    rigid_tau_allow_pa = _get("rigid_tau_allow_pa", spec.rigid_skin.tau_allow_pa)
     structs = compute_structures_batch(
         w_act_kg=w_act,
         m_wing_kg=m_wing,
@@ -1478,17 +1590,28 @@ def solve_batch(
         v_root_ult_override=v_root_ovr,
         delta_l_ht_gust_n=gust["delta_l_ht_n"],
         l_vt_gust_n=gust["l_vt_n"],
+        tail_type=spec.tail.tail_type,
+        boom_layout=spec.structure.boom_layout,
+        y_boom_m=spec.structure.y_boom_m,
+        skin_mode=spec.structure.skin_mode,
+        rigid_t_skin_m=rigid_t_skin_m,
+        rigid_tau_allow_pa=rigid_tau_allow_pa,
+        rigid_e_skin_pa=spec.rigid_skin.E_skin_pa,
+        rigid_nu_skin=spec.rigid_skin.nu_skin,
+        rigid_dbox_area_factor=spec.rigid_skin.dbox_area_factor,
         fidelity_structures=mode,
         fidelity_cardboard=mode,
         fidelity_joints=mode,
     )
 
-    return {
+    out_batch: dict[str, Any] = {
         "oew_kg": oew_kg,
         "w_act_kg": w_act,
+        "m_boom_kg": m_boom_batch,
         "v_stall_ms": np.asarray(aero["v_stall_ms"], dtype=np.float64),
         "cl_max_eff": np.asarray(aero["cl_max_eff"], dtype=np.float64),
         "cd0": np.asarray(aero["cd0"], dtype=np.float64),
+        "cd0_boom": np.asarray(aero["cd0_boom"], dtype=np.float64),
         "oswald_e": np.asarray(aero["oswald_e"], dtype=np.float64),
         "l_over_d": np.asarray(aero["l_over_d"], dtype=np.float64),
         "sm_c1": np.asarray(stab["sm_c1"], dtype=np.float64),
@@ -1496,6 +1619,7 @@ def solve_batch(
         "c_n_beta": np.asarray(stab["c_n_beta"], dtype=np.float64),
         "p_el_cruise_w": np.asarray(prop["p_el_cruise_w"], dtype=np.float64),
         "i_sag_pk_a": np.asarray(prop["i_sag_pk_a"], dtype=np.float64),
+        "esc_min_a": np.asarray(prop["esc_min_a"], dtype=np.float64),
         "t_real_min": np.asarray(prop["t_real_min"], dtype=np.float64),
         "r_real_km": np.asarray(prop["r_real_km"], dtype=np.float64),
         "voltage_collapse": np.asarray(prop["voltage_collapse"], dtype=bool),
@@ -1515,6 +1639,11 @@ def solve_batch(
         "sf_joints": np.asarray(structs["sf_joints"], dtype=np.float64),
         "f_rail_n": np.asarray(structs["f_rail_n"], dtype=np.float64),
     }
+    if structs.get("sf_skin_rigid") is not None:
+        out_batch["sf_skin_rigid"] = np.asarray(structs["sf_skin_rigid"], dtype=np.float64)
+    if prop.get("oei_thrust_margin") is not None:
+        out_batch["oei_thrust_margin"] = np.asarray(prop["oei_thrust_margin"], dtype=np.float64)
+    return out_batch
 
 
 def delta_audit(spec: AircraftSpec, caliber: Literal["limit", "bom"] = "limit") -> dict[str, Any]:

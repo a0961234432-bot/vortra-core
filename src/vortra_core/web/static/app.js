@@ -115,13 +115,23 @@
       lblAlt: "飛行海拔",
       lblCapAh: "電池容量",
       lblDcir: "內阻 DCIR",
-      lblThrust: "靜推力",
+      lblNMotors: "馬達數 n_motors",
+      lblThrust: "靜推力 (單顆)",
       lblEtaP: "螺旋槳效率",
+      lblTailType: "尾翼構型",
+      lblBoomLayout: "尾管配置",
+      lblVTailDihedral: "V尾上反角",
+      lblWingletArea: "小翼面積",
+      lblYBoom: "雙尾撐間距 y_boom",
+      lblSkinMode: "蒙皮模式",
+      lblRigidSkinPreset: "剛性/複材蒙皮預設庫",
+      rigidSkinSelectPlaceholder: "-- 選擇剛性/複材蒙皮預設 --",
+      taillessTwinBoomMsg: "無尾構型 (tailless) 略過雙尾撐計算（質量／阻力／扭轉皆為 0，不覆寫 boom_layout）",
       lblSparOd: "大樑外徑 OD",
       lblSparT: "大樑壁厚 t",
       lblArmH: "平尾力臂 l_h",
       lblFuseLen: "機身長度",
-      btnFullSpec: "完整 12 子系統與 BOM 編輯器",
+      btnFullSpec: "完整 13 子系統與 BOM 編輯器",
       yamlDropHint: "拖放 .yaml 檔至此匯入",
       btnYamlImport: "匯入 YAML",
       btnYamlExport: "下載 YAML",
@@ -179,7 +189,7 @@
       g3ThPred: "預測值",
       g3ThMeas: "實測值",
       g3ThNotes: "備註",
-      modalTitle: "完整 12 子系統與 BOM 視覺化編輯器（零原始 JSON）",
+      modalTitle: "完整 13 子系統與 BOM 視覺化編輯器（零原始 JSON）",
       modalSub: "友善工程單位顯示，送出求解與下載 YAML 時換算為精確 SI float64",
       btnClose: "關閉",
       btnApplySolve: "套用並重算",
@@ -259,13 +269,23 @@
       lblAlt: "Altitude",
       lblCapAh: "Battery Cap",
       lblDcir: "Pack DCIR",
-      lblThrust: "Static Thrust",
+      lblNMotors: "Motors n_motors",
+      lblThrust: "Static Thrust (Each)",
       lblEtaP: "Prop Eff. η_p",
+      lblTailType: "Tail Type",
+      lblBoomLayout: "Boom Layout",
+      lblVTailDihedral: "V-Tail Dihedral",
+      lblWingletArea: "Winglet Area",
+      lblYBoom: "Twin-Boom y_boom",
+      lblSkinMode: "Skin Mode",
+      lblRigidSkinPreset: "Rigid Skin Preset",
+      rigidSkinSelectPlaceholder: "-- Select rigid skin preset --",
+      taillessTwinBoomMsg: "Tailless ignores twin-boom mass/drag/torsion (N/A; boom_layout preserved)",
       lblSparOd: "Spar OD",
       lblSparT: "Spar Wall t",
       lblArmH: "Tail Arm l_h",
       lblFuseLen: "Fuselage Len",
-      btnFullSpec: "Full 12-Subsystem & BOM Editor",
+      btnFullSpec: "Full 13-Subsystem & BOM Editor",
       yamlDropHint: "Drop .yaml file to import",
       btnYamlImport: "Import YAML",
       btnYamlExport: "Download YAML",
@@ -323,7 +343,7 @@
       g3ThPred: "Predicted",
       g3ThMeas: "Measured",
       g3ThNotes: "Notes",
-      modalTitle: "Full 12-Subsystem & BOM Visual Editor (Zero Raw JSON)",
+      modalTitle: "Full 13-Subsystem & BOM Visual Editor (Zero Raw JSON)",
       modalSub: "Friendly display units converted to exact SI float64 for solve & YAML export",
       btnClose: "Close",
       btnApplySolve: "Apply & Re-Solve",
@@ -414,6 +434,9 @@
       ["cd_misc", "雜項阻力 Cd_misc", "-", 1, 0.0005],
     ]},
     { id: "tail", labelZh: "tail 尾翼", labelEn: "tail", fields: [
+      ["tail_type", "尾翼構型 tail_type", "-", 1, 0, "select", { options: ["conventional", "v_tail", "tailless"] }],
+      ["v_tail_dihedral_deg", "V尾上反角 Γ_v", "deg", 1, 1],
+      ["winglet_area_m2", "小翼面積 S_winglet", "m²", 1, 0.005],
       ["arm_h_m", "平尾力臂 l_h", "m", 1, 0.05],
       ["volume_h", "平尾容積比 V_H", "-", 1, 0.02],
       ["volume_v", "垂尾容積比 V_V", "-", 1, 0.005],
@@ -434,12 +457,13 @@
       ["z_cg_m", "CG 離地高 z_cg", "m", 1, 0.02],
     ]},
     { id: "propulsion", labelZh: "propulsion 推進", labelEn: "propulsion", fields: [
+      ["n_motors", "馬達數 n_motors", "ea", 1, 1, "int", { min: 1 }],
       ["prop_name", "螺旋槳型號", "-", 1, 0, "text"],
       ["diameter_m", "螺旋槳直徑", "mm", 1000, 5],
       ["pitch_m", "螺旋槳螺距", "mm", 1000, 5],
       ["eta_p", "槳效 η_p", "-", 1, 0.02],
       ["eta_em", "馬達電變效率", "-", 1, 0.02],
-      ["static_thrust_n", "靜推力", "N", 1, 1],
+      ["static_thrust_n", "單顆靜推力", "N", 1, 1],
       ["rpm_nominal", "額定轉速", "RPM", 1, 200],
       ["avionics_power_w", "航電耗功", "W", 1, 1],
       ["servo_stall_power_w", "舵機堵轉耗功", "W", 1, 2],
@@ -458,6 +482,9 @@
       ["go_around_ocv_v", "重飛開路電壓", "V", 1, 0.2],
     ]},
     { id: "structure", labelZh: "structure 結構", labelEn: "structure", fields: [
+      ["boom_layout", "尾管配置 boom_layout", "-", 1, 0, "select", { options: ["single_boom", "twin_boom"] }],
+      ["y_boom_m", "雙尾撐間距 y_boom", "m", 1, 0.02, "number", { nullable: true, placeholder: "auto (0.25·b)" }],
+      ["skin_mode", "蒙皮模式 skin_mode", "-", 1, 0, "select", { options: ["corrugated_cardboard", "composite_or_rigid"] }],
       ["spar_od_m", "大樑外徑 OD", "mm", 1000, 1],
       ["spar_thickness_m", "大樑壁厚 t", "mm", 1000, 0.2],
       ["spar_e_pa", "大樑彈性模數 E", "GPa", 1e-9, 5],
@@ -476,6 +503,14 @@
       ["coating_factor", "塗層防潮係數", "-", 1, 0.05],
       ["dbox_area_factor", "D-box 面積係數", "-", 1, 0.005],
       ["seydel_c_s", "Seydel 係數 C_s", "-", 1, 0.1],
+    ]},
+    { id: "rigid_skin", labelZh: "rigid_skin 剛性蒙皮", labelEn: "rigid_skin", fields: [
+      ["t_skin_m", "蒙皮厚度 t_skin", "mm", 1000, 0.05],
+      ["tau_allow_pa", "許用剪應力 τ_allow", "MPa", 1e-6, 1],
+      ["E_skin_pa", "彈性模數 E_skin", "GPa", 1e-9, 0.5],
+      ["nu_skin", "蒲松比 ν_skin", "-", 1, 0.01],
+      ["dbox_area_factor", "D-box 面積係數", "-", 1, 0.005],
+      ["confidence_tier", "信心等級", "-", 1, 0, "select", { options: ["經驗公式估算", "數值模擬", "實測", "待實測"] }],
     ]},
     { id: "joints", labelZh: "joints 接頭", labelEn: "joints", fields: [
       ["d_pin_m", "插銷/螺栓直徑", "mm", 1000, 0.5],
@@ -545,11 +580,13 @@
     highlightThreshold: null,
     bibExpanded: true,
     version: "0.1.0",
-    presets: { airfoils: [], batteries: [] },
+    presets: { airfoils: [], batteries: [], rigid_skins: [] },
     pendingAirfoilPresetId: null,
     pendingBatteryPresetId: null,
+    pendingRigidSkinPresetId: null,
     pendingModalAirfoilPresetId: null,
     pendingModalBatteryPresetId: null,
+    pendingModalRigidSkinPresetId: null,
   };
 
   function t(key) {
@@ -644,6 +681,24 @@
     ["go_around_ocv_v", "重飛 OCV", "V", 1, 2],
   ];
 
+  const RIGID_SKIN_FIELD_META = [
+    ["t_skin_m", "t_skin", "mm", 1000, 2],
+    ["tau_allow_pa", "τ_allow", "MPa", 1e-6, 1],
+    ["E_skin_pa", "E_skin", "GPa", 1e-9, 1],
+    ["nu_skin", "ν_skin", "-", 1, 2],
+    ["dbox_area_factor", "D-box factor", "-", 1, 3],
+    ["confidence_tier", "信心等級", "-", 1, "text"],
+  ];
+
+  function updateTaillessTwinBoomNotice() {
+    const notice = el("taillessTwinBoomNotice");
+    if (!notice || !state.spec) return;
+    const isNa =
+      state.spec.tail?.tail_type === "tailless" &&
+      state.spec.structure?.boom_layout === "twin_boom";
+    notice.hidden = !isNa;
+  }
+
   function findMatchingAirfoilPreset(airfoilObj) {
     if (!airfoilObj || !airfoilObj.name) return null;
     const needle = String(airfoilObj.name).trim().toLowerCase();
@@ -686,6 +741,7 @@
   function populatePresetSelects() {
     populatePresetSelectEl(el("airfoilPresetSelect"), state.presets.airfoils, "airfoilSelectPlaceholder", state.pendingAirfoilPresetId);
     populatePresetSelectEl(el("batteryPresetSelect"), state.presets.batteries, "batterySelectPlaceholder", state.pendingBatteryPresetId);
+    populatePresetSelectEl(el("rigidSkinPresetSelect"), state.presets.rigid_skins, "rigidSkinSelectPlaceholder", state.pendingRigidSkinPresetId);
   }
 
   function buildPresetDiffHtml(beforeObj, afterFields, metaList) {
@@ -719,66 +775,82 @@
     </table>`;
   }
 
+  function _presetMeta(kind, scope) {
+    const isModal = scope === "modal";
+    if (kind === "airfoil") {
+      return {
+        pendingKey: isModal ? "pendingModalAirfoilPresetId" : "pendingAirfoilPresetId",
+        diffBoxId: isModal ? "modalAirfoilPresetDiff" : "airfoilPresetDiff",
+        diffBodyId: isModal ? "modalAirfoilPresetDiffBody" : "airfoilPresetDiffBody",
+        selId: isModal ? "modalAirfoilPresetSelect" : "airfoilPresetSelect",
+        pool: state.presets.airfoils || [],
+        sectionKey: "airfoil",
+        metaList: AIRFOIL_FIELD_META,
+      };
+    }
+    if (kind === "rigid_skin") {
+      return {
+        pendingKey: isModal ? "pendingModalRigidSkinPresetId" : "pendingRigidSkinPresetId",
+        diffBoxId: isModal ? "modalRigidSkinPresetDiff" : "rigidSkinPresetDiff",
+        diffBodyId: isModal ? "modalRigidSkinPresetDiffBody" : "rigidSkinPresetDiffBody",
+        selId: isModal ? "modalRigidSkinPresetSelect" : "rigidSkinPresetSelect",
+        pool: state.presets.rigid_skins || [],
+        sectionKey: "rigid_skin",
+        metaList: RIGID_SKIN_FIELD_META,
+      };
+    }
+    return {
+      pendingKey: isModal ? "pendingModalBatteryPresetId" : "pendingBatteryPresetId",
+      diffBoxId: isModal ? "modalBatteryPresetDiff" : "batteryPresetDiff",
+      diffBodyId: isModal ? "modalBatteryPresetDiffBody" : "batteryPresetDiffBody",
+      selId: isModal ? "modalBatteryPresetSelect" : "batteryPresetSelect",
+      pool: state.presets.batteries || [],
+      sectionKey: "battery",
+      metaList: BATTERY_FIELD_META,
+    };
+  }
+
   function refreshPresetDiffPreview(kind, scope) {
     const isModal = scope === "modal";
     const targetSpec = isModal ? state.draftSpec : state.spec;
-    const isAirfoil = kind === "airfoil";
-    const pendingKey = isModal
-      ? isAirfoil ? "pendingModalAirfoilPresetId" : "pendingModalBatteryPresetId"
-      : isAirfoil ? "pendingAirfoilPresetId" : "pendingBatteryPresetId";
-    const diffBox = el(
-      isModal
-        ? isAirfoil ? "modalAirfoilPresetDiff" : "modalBatteryPresetDiff"
-        : isAirfoil ? "airfoilPresetDiff" : "batteryPresetDiff"
-    );
-    const diffBody = el(
-      isModal
-        ? isAirfoil ? "modalAirfoilPresetDiffBody" : "modalBatteryPresetDiffBody"
-        : isAirfoil ? "airfoilPresetDiffBody" : "batteryPresetDiffBody"
-    );
+    const cfg = _presetMeta(kind, scope);
+    const diffBox = el(cfg.diffBoxId);
+    const diffBody = el(cfg.diffBodyId);
     if (!diffBox || !diffBody) return;
-    const presetId = state[pendingKey];
+    const presetId = state[cfg.pendingKey];
     if (!presetId || !targetSpec) {
       diffBox.hidden = true;
       diffBody.innerHTML = "";
       return;
     }
-    const pool = isAirfoil ? state.presets.airfoils : state.presets.batteries;
-    const preset = (pool || []).find((p) => p.id === presetId);
+    const preset = cfg.pool.find((p) => p.id === presetId);
     if (!preset) {
       diffBox.hidden = true;
       diffBody.innerHTML = "";
       return;
     }
-    const beforeObj = isAirfoil ? targetSpec.airfoil : targetSpec.battery;
-    const metaList = isAirfoil ? AIRFOIL_FIELD_META : BATTERY_FIELD_META;
-    diffBody.innerHTML = buildPresetDiffHtml(beforeObj, preset.fields, metaList);
+    const beforeObj = targetSpec[cfg.sectionKey] || {};
+    diffBody.innerHTML = buildPresetDiffHtml(beforeObj, preset.fields, cfg.metaList);
     diffBox.hidden = false;
   }
 
   async function applyPresetSelection(kind, scope) {
     const isModal = scope === "modal";
     const targetSpec = isModal ? state.draftSpec : state.spec;
-    const isAirfoil = kind === "airfoil";
-    const pendingKey = isModal
-      ? isAirfoil ? "pendingModalAirfoilPresetId" : "pendingModalBatteryPresetId"
-      : isAirfoil ? "pendingAirfoilPresetId" : "pendingBatteryPresetId";
-    const selId = isModal
-      ? isAirfoil ? "modalAirfoilPresetSelect" : "modalBatteryPresetSelect"
-      : isAirfoil ? "airfoilPresetSelect" : "batteryPresetSelect";
-    const presetId = state[pendingKey];
+    const cfg = _presetMeta(kind, scope);
+    const presetId = state[cfg.pendingKey];
     if (!presetId || !targetSpec) return;
-    const pool = isAirfoil ? state.presets.airfoils : state.presets.batteries;
-    const preset = (pool || []).find((p) => p.id === presetId);
+    const preset = cfg.pool.find((p) => p.id === presetId);
     if (!preset) return;
 
-    const dest = isAirfoil ? targetSpec.airfoil : targetSpec.battery;
+    if (!targetSpec[cfg.sectionKey]) targetSpec[cfg.sectionKey] = {};
+    const dest = targetSpec[cfg.sectionKey];
     Object.entries(preset.fields || {}).forEach(([k, v]) => {
       dest[k] = v;
     });
 
-    state[pendingKey] = null;
-    const selEl = el(selId);
+    state[cfg.pendingKey] = null;
+    const selEl = el(cfg.selId);
     if (selEl) selEl.value = "";
     refreshPresetDiffPreview(kind, scope);
 
@@ -798,16 +870,9 @@
   }
 
   function cancelPresetSelection(kind, scope) {
-    const isModal = scope === "modal";
-    const isAirfoil = kind === "airfoil";
-    const pendingKey = isModal
-      ? isAirfoil ? "pendingModalAirfoilPresetId" : "pendingModalBatteryPresetId"
-      : isAirfoil ? "pendingAirfoilPresetId" : "pendingBatteryPresetId";
-    const selId = isModal
-      ? isAirfoil ? "modalAirfoilPresetSelect" : "modalBatteryPresetSelect"
-      : isAirfoil ? "airfoilPresetSelect" : "batteryPresetSelect";
-    state[pendingKey] = null;
-    const selEl = el(selId);
+    const cfg = _presetMeta(kind, scope);
+    state[cfg.pendingKey] = null;
+    const selEl = el(cfg.selId);
     if (selEl) selEl.value = "";
     refreshPresetDiffPreview(kind, scope);
   }
@@ -929,8 +994,37 @@
     const lim = data.limit || bundle;
     const bom = data.bom || bundle;
     const mission = (state.spec && state.spec.mission) || {};
+    const tailType = state.spec?.tail?.tail_type || "conventional";
+    const skinMode = state.spec?.structure?.skin_mode || "corrugated_cardboard";
+    const nMotors = Math.max(1, Math.round(numOr(state.spec?.propulsion?.n_motors ?? bundle.propulsion?.n_motors, 1)));
+    const isTailless = tailType === "tailless";
+    const isRigidSkin = skinMode === "composite_or_rigid";
     const smPct = Number.isFinite(Number(bundle.stability?.sm_c1)) ? Number(bundle.stability.sm_c1) * 100 : NaN;
     const prevSmPct = prevBundle && Number.isFinite(Number(prevBundle.stability?.sm_c1)) ? Number(prevBundle.stability.sm_c1) * 100 : undefined;
+    const smSt = !Number.isFinite(smPct)
+      ? "danger"
+      : isTailless
+        ? (smPct >= 5 && smPct <= 12 ? "ok" : smPct >= 3 && smPct <= 15 ? "warn" : "danger")
+        : (smPct >= 8 && smPct <= 15 ? "ok" : smPct >= 5 && smPct <= 18 ? "warn" : "danger");
+
+    const skinVal = isRigidSkin
+      ? (bundle.structures?.sf_skin_rigid ?? bundle.structures?.sf_skin_80)
+      : bundle.structures?.sf_skin_90;
+    const skinLv = isRigidSkin
+      ? (lim.structures?.sf_skin_rigid ?? lim.structures?.sf_skin_80)
+      : lim.structures?.sf_skin_90;
+    const skinBv = isRigidSkin
+      ? (bom.structures?.sf_skin_rigid ?? bom.structures?.sf_skin_80)
+      : bom.structures?.sf_skin_90;
+    const skinPv = isRigidSkin
+      ? (prevBundle?.structures?.sf_skin_rigid ?? prevBundle?.structures?.sf_skin_80)
+      : prevBundle?.structures?.sf_skin_90;
+    const skinSt = isRigidSkin
+      ? (Number.isFinite(skinVal) && skinVal >= 2.0 ? "ok" : Number.isFinite(skinVal) && skinVal >= 1.5 ? "warn" : "danger")
+      : (Number.isFinite(bundle.structures?.sf_skin_90) && bundle.structures.sf_skin_90 >= 1.5 ? "ok" : Number.isFinite(bundle.structures?.sf_skin_90) && bundle.structures.sf_skin_90 >= 1.0 ? "warn" : "danger");
+    const skinTier = isRigidSkin
+      ? (state.spec?.rigid_skin?.confidence_tier || "待實測")
+      : (bundle.fidelity_map?.cardboard || "L1");
 
     const defs = [
       { label: "V_stall", val: bundle.aerodynamics?.v_stall_ms, lv: lim.aerodynamics?.v_stall_ms, bv: bom.aerodynamics?.v_stall_ms, pv: prevBundle?.aerodynamics?.v_stall_ms, unit: "m/s", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.aerodynamics?.v_stall_ms) && bundle.aerodynamics.v_stall_ms <= (mission.v_stall_req_ms || 12) ? "ok" : "danger", goodDown: true, tier: bundle.fidelity_map?.aerodynamics || "L1" },
@@ -938,10 +1032,25 @@
       { label: "L/D (cruise)", val: bundle.aerodynamics?.l_over_d, lv: lim.aerodynamics?.l_over_d, bv: bom.aerodynamics?.l_over_d, pv: prevBundle?.aerodynamics?.l_over_d, unit: "", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.aerodynamics?.l_over_d) && bundle.aerodynamics.l_over_d >= 10 ? "ok" : "warn", goodDown: false, tier: bundle.fidelity_map?.aerodynamics || "L1" },
       { label: "RoC", val: bundle.propulsion?.roc_s0_ms, lv: lim.propulsion?.roc_s0_ms, bv: bom.propulsion?.roc_s0_ms, pv: prevBundle?.propulsion?.roc_s0_ms, unit: "m/s", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.propulsion?.roc_s0_ms) && bundle.propulsion.roc_s0_ms >= (mission.roc_target_ms || 3) ? "ok" : "warn", goodDown: false, tier: bundle.fidelity_map?.propulsion || "L1" },
       { label: "SF_spar", val: bundle.structures?.sf_spar, lv: lim.structures?.sf_spar, bv: bom.structures?.sf_spar, pv: prevBundle?.structures?.sf_spar, unit: "", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.structures?.sf_spar) && bundle.structures.sf_spar >= 1.5 ? "ok" : Number.isFinite(bundle.structures?.sf_spar) && bundle.structures.sf_spar >= 1.0 ? "warn" : "danger", goodDown: false, tier: bundle.fidelity_map?.structures || "L1" },
-      { label: "SF_skin,90", val: bundle.structures?.sf_skin_90, lv: lim.structures?.sf_skin_90, bv: bom.structures?.sf_skin_90, pv: prevBundle?.structures?.sf_skin_90, unit: "", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.structures?.sf_skin_90) && bundle.structures.sf_skin_90 >= 1.5 ? "ok" : Number.isFinite(bundle.structures?.sf_skin_90) && bundle.structures.sf_skin_90 >= 1.0 ? "warn" : "danger", goodDown: false, tier: bundle.fidelity_map?.cardboard || "L1" },
-      { label: "SM_C1", val: smPct, lv: Number.isFinite(lim.stability?.sm_c1) ? lim.stability.sm_c1 * 100 : NaN, bv: Number.isFinite(bom.stability?.sm_c1) ? bom.stability.sm_c1 * 100 : NaN, pv: prevSmPct, unit: "%", fmt: (v) => Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}` : "N/A", st: Number.isFinite(smPct) && smPct >= 8 ? "ok" : Number.isFinite(smPct) && smPct >= 5 ? "warn" : "danger", goodDown: false, tier: bundle.fidelity_map?.stability || "L1" },
+      { label: isRigidSkin ? "SF_skin,rigid" : "SF_skin,90", val: skinVal, lv: skinLv, bv: skinBv, pv: skinPv, unit: "", fmt: (v) => fmtNum(v, 2), st: skinSt, goodDown: false, tier: skinTier },
+      { label: "SM_C1", val: smPct, lv: Number.isFinite(lim.stability?.sm_c1) ? lim.stability.sm_c1 * 100 : NaN, bv: Number.isFinite(bom.stability?.sm_c1) ? bom.stability.sm_c1 * 100 : NaN, pv: prevSmPct, unit: "%", fmt: (v) => Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}` : "N/A", st: smSt, goodDown: false, tier: bundle.fidelity_map?.stability || "L1" },
       { label: "OEW / W_act", val: bundle.mass?.oew_kg, lv: lim.mass?.w_act_kg, bv: bom.mass?.w_act_kg, pv: prevBundle?.mass?.oew_kg, unit: "kg", fmt: (v) => fmtNum(v, 2), st: Number.isFinite(bundle.mass?.oew_kg) && bundle.mass.oew_kg <= (mission.oew_max_kg || 99) ? "ok" : "warn", goodDown: true, tier: "BOM" },
     ];
+    if (nMotors >= 2) {
+      const oeiVal = bundle.propulsion?.oei_thrust_margin;
+      defs.push({
+        label: `OEI (${nMotors}M)`,
+        val: oeiVal,
+        lv: lim.propulsion?.oei_thrust_margin,
+        bv: bom.propulsion?.oei_thrust_margin,
+        pv: prevBundle?.propulsion?.oei_thrust_margin,
+        unit: "x",
+        fmt: (v) => fmtNum(v, 2),
+        st: Number.isFinite(Number(oeiVal)) && Number(oeiVal) >= 1.0 ? "ok" : "warn",
+        goodDown: false,
+        tier: "DIAG",
+      });
+    }
 
     el("kpiGrid").innerHTML = defs
       .map((d) => {
@@ -988,7 +1097,17 @@
     const cElev = cssVar("--bg-elevated");
     const cBorder = cssVar("--border-strong");
 
+    const tailType = spec.tail?.tail_type || "conventional";
+    const isTailless = tailType === "tailless";
+    const isVTail = tailType === "v_tail";
+    const vDihedralDeg = Math.max(1, Math.min(84, numOr(spec.tail?.v_tail_dihedral_deg, 35)));
+    const wingletAreaM2 = Math.max(0, numOr(spec.tail?.winglet_area_m2, 0));
+    const boomLayout = spec.structure?.boom_layout || "single_boom";
+    const isTwinBoom = !isTailless && boomLayout === "twin_boom";
+    const nMotors = Math.max(1, Math.round(numOr(spec.propulsion?.n_motors ?? bundle.propulsion?.n_motors, 1)));
+
     const b = Math.max(0.2, numOr(spec.wing?.span_m, 1.8));
+    const yBoomRaw = Math.max(0.02, Math.min(b * 0.48, numOr(spec.structure?.y_boom_m, 0.25 * b)));
     const arWing = Math.max(1.0, numOr(spec.wing?.aspect_ratio, 6.0));
     const taper = Math.max(0.1, Math.min(1.0, numOr(spec.wing?.taper_ratio, 0.7)));
     const sweepDeg = Math.max(-60, Math.min(60, numOr(spec.wing?.sweep_qc_deg, 0)));
@@ -1001,13 +1120,22 @@
     const cTipRaw = Math.max(0.02, numOr(geo.c_t_m, cRootRaw * taper));
     const macRaw = Math.max(0.05, numOr(geo.mac_m, 0.3));
     const sW = Math.max(0.01, numOr(geo.s_w_m2, (b * b) / arWing));
-    const sH = Math.max(0.005, numOr(geo.s_h_m2, 0.12));
-    const sV = Math.max(0.0, numOr(geo.s_v_m2, 0.04));
-    const bHRaw = Math.sqrt(Math.max(0.01, sH * arH));
-    const cHRaw = sH / Math.max(0.1, bHRaw);
+    const sH = isTailless ? 0.0 : Math.max(0.005, numOr(geo.s_h_m2, 0.12));
+    const sV = Math.max(0.0, numOr(geo.s_v_m2, isTailless ? wingletAreaM2 : 0.04));
+    const sVtailTot = Math.max(0.005, numOr(geo.s_vtail_tot_m2, sH + sV));
+    const bHRaw = isVTail
+      ? Math.sqrt(Math.max(0.01, sVtailTot * arH)) * Math.cos((vDihedralDeg * Math.PI) / 180)
+      : Math.sqrt(Math.max(0.01, sH * arH));
+    const cHRaw = isVTail
+      ? sVtailTot / Math.max(0.1, Math.sqrt(Math.max(0.01, sVtailTot * arH)))
+      : sH / Math.max(0.1, bHRaw);
     const xRootQcRaw = numOr(spec.fuselage?.x_w_root_qc_m, fLenRaw * 0.32);
+    const xRootTeRaw = xRootQcRaw + 0.75 * cRootRaw;
+    const xTipTeRaw = xRootQcRaw + (b * 0.5) * Math.tan(sweepRad) + 0.75 * cTipRaw;
 
-    const maxExtentX = Math.max(fLenRaw, xRootQcRaw + lH + cHRaw * 0.75);
+    const maxExtentX = isTailless
+      ? Math.max(0.4, fLenRaw, xRootTeRaw, xTipTeRaw)
+      : Math.max(0.4, fLenRaw, xRootTeRaw, xTipTeRaw, xRootQcRaw + lH + cHRaw * 0.75);
     const scale = Math.max(1e-3, Math.min(440 / Math.max(0.8, maxExtentX), 92 / Math.max(0.5, b * 0.5)));
     const cx0 = (640 - maxExtentX * scale) * 0.5;
     const cy = 122;
@@ -1022,8 +1150,9 @@
     const xLeTip = xTipQc - 0.25 * cTipRaw * scale;
     const xTeTip = xTipQc + 0.75 * cTipRaw * scale;
     const xTailQc = xRootQc + lH * scale;
-    const bH = bHRaw * scale;
-    const cH = cHRaw * scale;
+    const yBoomPx = Math.max(8, Math.min(halfB * 0.92, yBoomRaw * scale));
+    const bH = isTwinBoom ? Math.max(bHRaw * scale, yBoomPx * 2.15) : bHRaw * scale;
+    const cH = Math.max(8, cHRaw * scale);
     const xSpar = cx0 + numOr(spec.wing?.x_spar_m, xRootQcRaw) * scale;
 
     const cgC1Mm = numOr(mass.cg_c1_mm, fLenRaw * 350);
@@ -1040,14 +1169,85 @@
 
     const wingPath = `M ${xLeRoot} ${cy - fWid * 0.35} L ${xLeTip} ${cy - halfB} L ${xTeTip} ${cy - halfB} L ${xTeRoot} ${cy - fWid * 0.35} L ${xTeRoot} ${cy + fWid * 0.35} L ${xTeTip} ${cy + halfB} L ${xLeTip} ${cy + halfB} L ${xLeRoot} ${cy + fWid * 0.35} Z`;
     const fusePath = `M ${cx0} ${cy - fWid * 0.35} Q ${cx0 - 16} ${cy} ${cx0} ${cy + fWid * 0.35} L ${cx0 + fLen * 0.55} ${cy + fWid * 0.5} L ${cx0 + fLen} ${cy + fWid * 0.16} L ${cx0 + fLen} ${cy - fWid * 0.16} L ${cx0 + fLen * 0.55} ${cy - fWid * 0.5} Z`;
-    const hTailPath = `M ${xTailQc - cH * 0.3} ${cy - fWid * 0.16} L ${xTailQc - cH * 0.15} ${cy - bH * 0.5} L ${xTailQc + cH * 0.55} ${cy - bH * 0.5} L ${xTailQc + cH * 0.65} ${cy + bH * 0.5} L ${xTailQc - cH * 0.15} ${cy + bH * 0.5} L ${xTailQc - cH * 0.3} ${cy + fWid * 0.16} Z`;
+
+    let tailSvg = "";
+    if (!isTailless) {
+      if (isVTail) {
+        const vHalf = Math.max(12, bH * 0.5);
+        const vSweepShift = cH * 0.35;
+        const vTailUpper = `M ${xTailQc - cH * 0.25} ${cy - 3} L ${xTailQc - cH * 0.25 + vSweepShift} ${cy - vHalf} L ${xTailQc + cH * 0.65 + vSweepShift} ${cy - vHalf} L ${xTailQc + cH * 0.65} ${cy - 3} Z`;
+        const vTailLower = `M ${xTailQc - cH * 0.25} ${cy + 3} L ${xTailQc - cH * 0.25 + vSweepShift} ${cy + vHalf} L ${xTailQc + cH * 0.65 + vSweepShift} ${cy + vHalf} L ${xTailQc + cH * 0.65} ${cy + 3} Z`;
+        tailSvg = `
+          <path class="planform-part" data-part="htail" role="button" tabindex="0" aria-label="V-Tail" d="${vTailUpper}" fill="${cInfo}" fill-opacity="0.22" stroke="${cInfo}" stroke-width="1.3" />
+          <path class="planform-part" data-part="htail" role="button" tabindex="0" aria-label="V-Tail" d="${vTailLower}" fill="${cInfo}" fill-opacity="0.22" stroke="${cInfo}" stroke-width="1.3" />
+          <rect class="planform-part" data-part="vtail" role="button" tabindex="0" aria-label="V-Tail Root" x="${xTailQc - 4}" y="${cy - 3}" width="${Math.max(16, cH * 0.68)}" height="6" rx="2" fill="${cAccent}" />
+        `;
+      } else {
+        const hTailPath = `M ${xTailQc - cH * 0.3} ${cy - fWid * 0.16} L ${xTailQc - cH * 0.15} ${cy - bH * 0.5} L ${xTailQc + cH * 0.55} ${cy - bH * 0.5} L ${xTailQc + cH * 0.65} ${cy + bH * 0.5} L ${xTailQc - cH * 0.15} ${cy + bH * 0.5} L ${xTailQc - cH * 0.3} ${cy + fWid * 0.16} Z`;
+        tailSvg = `
+          <path class="planform-part" data-part="htail" role="button" tabindex="0" aria-label="Horizontal Tail" d="${hTailPath}" fill="${cInfo}" fill-opacity="0.18" stroke="${cInfo}" stroke-width="1.3" />
+          <rect class="planform-part" data-part="vtail" role="button" tabindex="0" aria-label="Vertical Tail" x="${xTailQc - 4}" y="${cy - 3.5}" width="${Math.max(18, cH * 0.72)}" height="7" rx="2" fill="${cAccent}" />
+        `;
+      }
+    } else if (wingletAreaM2 > 0) {
+      const wlLen = Math.max(10, (xTeTip - xLeTip) * 0.85);
+      const wlX = xLeTip + (xTeTip - xLeTip) * 0.15;
+      tailSvg = `
+        <rect class="planform-part" data-part="vtail" role="button" tabindex="0" aria-label="Winglet Port" x="${wlX}" y="${cy - halfB - 5}" width="${wlLen}" height="5" rx="1.5" fill="${cInfo}" stroke="${cAccent}" stroke-width="1" />
+        <rect class="planform-part" data-part="vtail" role="button" tabindex="0" aria-label="Winglet Starboard" x="${wlX}" y="${cy + halfB}" width="${wlLen}" height="5" rx="1.5" fill="${cInfo}" stroke="${cAccent}" stroke-width="1" />
+      `;
+    }
+
+    let boomSvg = "";
+    if (isTwinBoom) {
+      const boomFrac = Math.min(0.95, yBoomPx / Math.max(1, halfB));
+      const xBoomStart = xRootQc + boomFrac * halfB * Math.tan(sweepRad);
+      const xBoomEnd = xTailQc + cH * 0.4;
+      boomSvg = `
+        <line class="planform-part" data-part="boom" role="button" tabindex="0" aria-label="Twin Boom Port" x1="${xBoomStart}" y1="${cy - yBoomPx}" x2="${xBoomEnd}" y2="${cy - yBoomPx}" stroke="${cBorder}" stroke-width="3.2" stroke-linecap="round" />
+        <line class="planform-part" data-part="boom" role="button" tabindex="0" aria-label="Twin Boom Starboard" x1="${xBoomStart}" y1="${cy + yBoomPx}" x2="${xBoomEnd}" y2="${cy + yBoomPx}" stroke="${cBorder}" stroke-width="3.2" stroke-linecap="round" />
+      `;
+    }
+
+    const motorCoords = [];
+    if (nMotors === 1) {
+      motorCoords.push({ x: cx0, y: cy });
+    } else {
+      if (nMotors % 2 === 1) motorCoords.push({ x: cx0, y: cy });
+      const pairs = Math.floor(nMotors / 2);
+      for (let i = 0; i < pairs; i++) {
+        const frac = pairs === 1 ? 0.34 : 0.24 + (i / Math.max(1, pairs - 1)) * 0.46;
+        const dy = frac * halfB;
+        const xLe = xLeRoot + frac * (xLeTip - xLeRoot);
+        motorCoords.push({ x: xLe, y: cy - dy }, { x: xLe, y: cy + dy });
+      }
+    }
+    const propR = Math.max(6, Math.min(16, numOr(spec.propulsion?.diameter_m, 0.35) * 0.42 * scale));
+    const motorsSvg = motorCoords
+      .map(
+        (m, idx) => `
+      <g class="planform-part" data-part="propulsion" role="button" tabindex="0" aria-label="Motor ${idx + 1}">
+        <rect x="${m.x - 4}" y="${m.y - 4}" width="12" height="8" rx="2" fill="${cElev}" stroke="${cAccent}" stroke-width="1.2" />
+        <line x1="${m.x - 6}" y1="${m.y - propR}" x2="${m.x - 6}" y2="${m.y + propR}" stroke="${cWarn}" stroke-width="2" stroke-linecap="round" />
+      </g>`
+      )
+      .join("");
+
     const smPct = smC1 * 100;
+    const smOk = isTailless ? smPct >= 5 && smPct <= 12 : smPct >= 8 && smPct <= 15;
+    const smWarn = isTailless ? smPct >= 3 && smPct <= 15 : smPct >= 5 && smPct <= 18;
 
     const partInfo = {
       wing: `<strong>Main Wing</strong> — Span ${fmtNum(b, 2)} m · AR ${fmtNum(arWing, 2)} · S ${fmtNum(sW, 3)} m² · c_r ${fmtNum(cRootRaw * 1000, 0)} mm`,
       fuselage: `<strong>Fuselage</strong> — L ${fmtNum(fLenRaw, 2)} m · W ${fmtNum(fWidRaw * 1000, 0)} mm · S_wet ${fmtNum(bundle.aerodynamics?.swet_f_m2, 3)} m²`,
-      htail: `<strong>H-Tail</strong> — l_h ${fmtNum(lH, 2)} m · S_h ${fmtNum(sH, 3)} m² · V_H ${fmtNum(spec.tail?.volume_h, 2)}`,
-      vtail: `<strong>V-Tail</strong> — S_v ${fmtNum(sV, 3)} m² · C_nβ ${fmtNum(cnBeta, 3)}`,
+      htail: isVTail
+        ? `<strong>V-Tail</strong> — Γ_v ${fmtNum(vDihedralDeg, 1)}° · S_tot ${fmtNum(sVtailTot, 3)} m² · l_h ${fmtNum(lH, 2)} m`
+        : `<strong>H-Tail</strong> — l_h ${fmtNum(lH, 2)} m · S_h ${fmtNum(sH, 3)} m² · V_H ${fmtNum(spec.tail?.volume_h, 2)}`,
+      vtail: isTailless
+        ? `<strong>Winglets</strong> — S_winglet ${fmtNum(wingletAreaM2, 3)} m² · C_nβ ${fmtNum(cnBeta, 3)}`
+        : `<strong>V-Tail</strong> — S_v ${fmtNum(sV, 3)} m² · C_nβ ${fmtNum(cnBeta, 3)}`,
+      boom: `<strong>Twin Boom</strong> — ±y_boom ${fmtNum(yBoomRaw, 3)} m · SF_boom ${fmtNum(bundle.structures?.sf_boom, 2)} · θ ${fmtNum(bundle.structures?.theta_boom_deg, 2)}°`,
+      propulsion: `<strong>Propulsion (${nMotors}x)</strong> — T_0 total ${fmtNum(nMotors * numOr(spec.propulsion?.static_thrust_n, 0), 1)} N · OEI ${bundle.propulsion?.oei_thrust_margin != null ? fmtNum(bundle.propulsion.oei_thrust_margin, 2) + "x" : "N/A"}`,
       spar: `<strong>Main Spar</strong> — OD ${fmtNum(numOr(spec.structure?.spar_od_m, 0) * 1000, 1)} mm · SF_spar ${fmtNum(bundle.structures?.sf_spar, 2)}`,
       cg: `<strong>CG (C1)</strong> — ${fmtNum(mass.cg_c1_mm, 1)} mm · SM_C1 ${smPct >= 0 ? "+" : ""}${fmtNum(smPct, 1)}% MAC`,
       ac: `<strong>AC</strong> — x_ac ${fmtNum(xAcRaw, 3)} m · MAC ${fmtNum(macRaw, 3)} m`,
@@ -1057,11 +1257,12 @@
 
     svg.innerHTML = `
       <line x1="20" y1="${cy}" x2="620" y2="${cy}" stroke="${cBorder}" stroke-dasharray="4 4" stroke-width="1" />
+      ${boomSvg}
       <path class="planform-part" data-part="wing" role="button" tabindex="0" aria-label="Main Wing" d="${wingPath}" fill="${cAccent}" fill-opacity="0.20" stroke="${cAccent}" stroke-width="1.4" />
       <line class="planform-part" data-part="spar" role="button" tabindex="0" aria-label="Main Spar" x1="${xSpar}" y1="${cy - halfB * 0.94}" x2="${xSpar}" y2="${cy + halfB * 0.94}" stroke="${cInfo}" stroke-width="2.4" stroke-linecap="round" />
-      <path class="planform-part" data-part="htail" role="button" tabindex="0" aria-label="Horizontal Tail" d="${hTailPath}" fill="${cInfo}" fill-opacity="0.18" stroke="${cInfo}" stroke-width="1.3" />
+      ${tailSvg}
       <path class="planform-part" data-part="fuselage" role="button" tabindex="0" aria-label="Fuselage" d="${fusePath}" fill="${cElev}" stroke="${cBorder}" stroke-width="1.3" />
-      <rect class="planform-part" data-part="vtail" role="button" tabindex="0" aria-label="Vertical Tail" x="${xTailQc - 4}" y="${cy - 3.5}" width="${Math.max(18, cH * 0.72)}" height="7" rx="2" fill="${cAccent}" />
+      ${motorsSvg}
       <g class="planform-part" data-part="cg" role="button" tabindex="0" aria-label="Center of Gravity">
         <line x1="${xCg}" y1="${cy}" x2="${xCg - 22}" y2="${cy - 28}" stroke="${cOk}" stroke-width="1" stroke-dasharray="2 2" />
         <circle cx="${xCg}" cy="${cy}" r="5.5" fill="${cOk}" stroke="${cText}" stroke-width="1.2" />
@@ -1073,11 +1274,11 @@
         <text x="${xAc - 20}" y="${cy + 36}" text-anchor="end" fill="${cInfo}" font-size="10" font-weight="700" font-family="JetBrains Mono, Consolas, monospace">AC</text>
       </g>
       <g class="planform-part" data-part="np" role="button" tabindex="0" aria-label="Neutral Point">
-        <line x1="${xNp}" y1="${cy}" x2="${xNp + 20}" y2="${cy + 30}" stroke="${smPct >= 5 ? cWarn : cDanger}" stroke-width="1" stroke-dasharray="2 2" />
-        <polygon points="${xNp},${cy - 5.5} ${xNp + 5},${cy + 4} ${xNp - 5},${cy + 4}" fill="${smPct >= 5 ? cWarn : cDanger}" stroke="${cText}" stroke-width="1" />
-        <text x="${xNp + 22}" y="${cy + 36}" text-anchor="start" fill="${smPct >= 5 ? cWarn : cDanger}" font-size="10" font-weight="700" font-family="JetBrains Mono, Consolas, monospace">NP</text>
+        <line x1="${xNp}" y1="${cy}" x2="${xNp + 20}" y2="${cy + 30}" stroke="${smOk ? cWarn : cDanger}" stroke-width="1" stroke-dasharray="2 2" />
+        <polygon points="${xNp},${cy - 5.5} ${xNp + 5},${cy + 4} ${xNp - 5},${cy + 4}" fill="${smOk ? cWarn : cDanger}" stroke="${cText}" stroke-width="1" />
+        <text x="${xNp + 22}" y="${cy + 36}" text-anchor="start" fill="${smOk ? cWarn : cDanger}" font-size="10" font-weight="700" font-family="JetBrains Mono, Consolas, monospace">NP</text>
       </g>
-      <text x="16" y="20" fill="${cMuted}" font-size="10" font-family="JetBrains Mono, Consolas, monospace">TOP-DOWN · NOSE ← · SCALE ${scale.toFixed(0)} px/m</text>
+      <text x="16" y="20" fill="${cMuted}" font-size="10" font-family="JetBrains Mono, Consolas, monospace">TOP-DOWN · ${escapeHtml(tailType.toUpperCase())} · ${nMotors}M · SCALE ${scale.toFixed(0)} px/m</text>
     `;
 
     svg.querySelectorAll(".planform-part").forEach((node) => {
@@ -1090,7 +1291,7 @@
 
     const pill = el("smPill");
     pill.textContent = Number.isFinite(Number(stab.sm_c1)) ? `SM ${smPct >= 0 ? "+" : ""}${smPct.toFixed(1)}%` : "SM N/A";
-    pill.className = `badge num ${Number.isFinite(Number(stab.sm_c1)) && smPct >= 8 ? "ok" : Number.isFinite(Number(stab.sm_c1)) && smPct >= 5 ? "warn" : "danger"}`;
+    pill.className = `badge num ${Number.isFinite(Number(stab.sm_c1)) && smOk ? "ok" : Number.isFinite(Number(stab.sm_c1)) && smWarn ? "warn" : "danger"}`;
     el("planformMetrics").textContent = `S = ${fmtNum(geo.s_w_m2, 3)} m² · MAC = ${fmtNum(geo.mac_m, 3)} m · CG = ${fmtNum(mass.cg_c1_mm, 1)} mm`;
   }
 
@@ -1894,7 +2095,14 @@
     const body = el("redlinesBody");
     body.innerHTML = "";
     allChecks.forEach((c) => {
-      const cls = c.status === "PASS" ? "pass" : c.status === "WARN" ? "warn" : "fail";
+      const cls =
+        c.status === "PASS"
+          ? "pass"
+          : c.status === "WARN"
+            ? "warn"
+            : c.status === "N/A"
+              ? "info na"
+              : "fail";
       const linked = mapRedlineToChart(c.symbol);
       const tr = document.createElement("tr");
       tr.className = "clickable-row" + (state.highlightThreshold === linked ? " active-highlight" : "");
@@ -1935,13 +2143,14 @@
   }
 
   /* ---------------------------------------------------------------
-     7. Full 12-Subsystem & BOM Visual Editor Modal (Zero JSON)
+     7. Full 13-Subsystem & BOM Visual Editor Modal (Zero JSON)
      --------------------------------------------------------------- */
   function openFullSpecModal() {
     if (!state.spec) return;
     state.draftSpec = cloneDeep(state.spec);
     state.pendingModalAirfoilPresetId = null;
     state.pendingModalBatteryPresetId = null;
+    state.pendingModalRigidSkinPresetId = null;
     renderModalTabs();
     renderModalBody();
     el("fullSpecModal").classList.add("open");
@@ -1952,6 +2161,7 @@
     state.draftSpec = null;
     state.pendingModalAirfoilPresetId = null;
     state.pendingModalBatteryPresetId = null;
+    state.pendingModalRigidSkinPresetId = null;
   }
 
   function renderModalTabs() {
@@ -2101,39 +2311,114 @@
         el("modalApplyBatteryPresetBtn").addEventListener("click", () => applyPresetSelection("battery", "modal"));
         el("modalCancelBatteryPresetBtn").addEventListener("click", () => cancelPresetSelection("battery", "modal"));
         refreshPresetDiffPreview("battery", "modal");
+      } else if (sec.id === "rigid_skin") {
+        const panel = document.createElement("div");
+        panel.className = "modal-preset-panel";
+        panel.innerHTML = `
+          <div class="modal-preset-row">
+            <label for="modalRigidSkinPresetSelect">${escapeHtml(t("lblRigidSkinPreset"))}</label>
+            <select id="modalRigidSkinPresetSelect" aria-label="Modal Rigid Skin Preset"></select>
+          </div>
+          <div id="modalRigidSkinPresetDiff" class="preset-diff" hidden>
+            <div class="preset-diff-title">${escapeHtml(t("presetDiffTitle"))}</div>
+            <div id="modalRigidSkinPresetDiffBody" class="table-wrap"></div>
+            <div class="preset-diff-actions">
+              <button id="modalCancelRigidSkinPresetBtn" type="button" class="ghost">${escapeHtml(t("btnCancel"))}</button>
+              <button id="modalApplyRigidSkinPresetBtn" type="button" class="primary">${escapeHtml(t("btnConfirmApply"))}</button>
+            </div>
+          </div>
+        `;
+        body.appendChild(panel);
+        const selEl = el("modalRigidSkinPresetSelect");
+        populatePresetSelectEl(selEl, state.presets.rigid_skins, "rigidSkinSelectPlaceholder", state.pendingModalRigidSkinPresetId);
+        selEl.addEventListener("change", () => {
+          state.pendingModalRigidSkinPresetId = selEl.value || null;
+          refreshPresetDiffPreview("rigid_skin", "modal");
+        });
+        el("modalApplyRigidSkinPresetBtn").addEventListener("click", () => applyPresetSelection("rigid_skin", "modal"));
+        el("modalCancelRigidSkinPresetBtn").addEventListener("click", () => cancelPresetSelection("rigid_skin", "modal"));
+        refreshPresetDiffPreview("rigid_skin", "modal");
       }
 
+      let modalNaNotice = null;
+      if (sec.id === "tail" || sec.id === "structure") {
+        modalNaNotice = document.createElement("div");
+        modalNaNotice.className = "na-notice";
+        modalNaNotice.style.marginBottom = "10px";
+        modalNaNotice.innerHTML = `<span class="badge info na">N/A</span><span>${escapeHtml(t("taillessTwinBoomMsg"))}</span>`;
+        modalNaNotice.hidden = !(
+          state.draftSpec.tail?.tail_type === "tailless" &&
+          state.draftSpec.structure?.boom_layout === "twin_boom"
+        );
+        body.appendChild(modalNaNotice);
+      }
+
+      if (!state.draftSpec[sec.id]) state.draftSpec[sec.id] = {};
       const grid = document.createElement("div");
       grid.className = "modal-form-grid";
-      sec.fields.forEach(([key, label, unit, scale, step, type]) => {
+      sec.fields.forEach(([key, label, unit, scale, step, type, extra]) => {
         const curObj = state.draftSpec[sec.id] || {};
         const raw = curObj[key];
         const wrap = document.createElement("div");
         wrap.className = "field";
         wrap.innerHTML = `<label>${escapeHtml(label)}<span class="field-unit">${escapeHtml(unit)}</span></label>`;
-        const inp = document.createElement("input");
-        inp.type = type === "text" ? "text" : "number";
-        inp.dataset.modalPath = `${sec.id}.${key}`;
-        if (type !== "text") {
-          inp.step = String(step);
-          inp.value = raw != null && Number.isFinite(Number(raw)) ? Number((Number(raw) * scale).toFixed(4)) : "";
+        let inp;
+        if (type === "select") {
+          inp = document.createElement("select");
+          inp.dataset.modalPath = `${sec.id}.${key}`;
+          const opts = (extra && extra.options) || [];
+          inp.innerHTML = opts.map((o) => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join("");
+          if (raw !== undefined && raw !== null) inp.value = String(raw);
+          inp.addEventListener("change", () => {
+            state.draftSpec[sec.id][key] = inp.value;
+            if (modalNaNotice) {
+              modalNaNotice.hidden = !(
+                state.draftSpec.tail?.tail_type === "tailless" &&
+                state.draftSpec.structure?.boom_layout === "twin_boom"
+              );
+            }
+          });
         } else {
-          inp.className = "mono";
-          inp.value = raw ?? "";
+          inp = document.createElement("input");
+          inp.type = type === "text" ? "text" : "number";
+          inp.dataset.modalPath = `${sec.id}.${key}`;
+          const isNullable = Boolean(extra && extra.nullable);
+          const isInt = type === "int";
+          if (type !== "text") {
+            inp.step = String(step);
+            if (isInt) inp.min = String((extra && extra.min) ?? 1);
+            if (extra && extra.placeholder) inp.placeholder = extra.placeholder;
+            inp.value = raw != null && Number.isFinite(Number(raw))
+              ? (isInt ? String(Math.round(Number(raw))) : Number((Number(raw) * scale).toFixed(4)))
+              : "";
+          } else {
+            inp.className = "mono";
+            inp.value = raw ?? "";
+          }
+          const onModalInput = () => {
+            if (type === "text") {
+              state.draftSpec[sec.id][key] = inp.value;
+            } else if (isNullable && inp.value.trim() === "") {
+              state.draftSpec[sec.id][key] = null;
+            } else if (isInt) {
+              const v = parseInt(inp.value, 10);
+              if (Number.isFinite(v) && v >= 1) state.draftSpec[sec.id][key] = v;
+            } else {
+              const v = parseFloat(inp.value);
+              if (Number.isFinite(v)) state.draftSpec[sec.id][key] = v / scale;
+            }
+            if (sec.id === "airfoil") {
+              updateAirfoilHintEl(el("modalAirfoilLabelHint"), state.draftSpec.airfoil);
+              refreshPresetDiffPreview("airfoil", "modal");
+            } else if (sec.id === "battery") {
+              refreshPresetDiffPreview("battery", "modal");
+            } else if (sec.id === "rigid_skin") {
+              refreshPresetDiffPreview("rigid_skin", "modal");
+            }
+          };
+          inp.addEventListener("input", onModalInput);
+          if (isNullable || isInt) inp.addEventListener("change", onModalInput);
         }
-        inp.addEventListener("input", () => {
-          if (type === "text") state.draftSpec[sec.id][key] = inp.value;
-          else {
-            const v = parseFloat(inp.value);
-            if (Number.isFinite(v)) state.draftSpec[sec.id][key] = v / scale;
-          }
-          if (sec.id === "airfoil") {
-            updateAirfoilHintEl(el("modalAirfoilLabelHint"), state.draftSpec.airfoil);
-            refreshPresetDiffPreview("airfoil", "modal");
-          } else if (sec.id === "battery") {
-            refreshPresetDiffPreview("battery", "modal");
-          }
-        });
         wrap.appendChild(inp);
         grid.appendChild(wrap);
       });
@@ -2152,13 +2437,30 @@
       const path = inp.dataset.bind;
       const scale = Number(inp.dataset.scale || 1);
       const raw = getPath(state.spec, path);
-      if (raw === undefined || raw === null) return;
-      inp.value = inp.type === "text" ? raw : Number((Number(raw) * scale).toFixed(4));
+      const isSelect = inp.tagName === "SELECT" || inp.type === "select-one";
+      const isNullable = inp.dataset.nullable === "true";
+      const isInt = inp.dataset.int === "true";
+      if (raw === undefined || raw === null) {
+        if (isNullable || isSelect) {
+          inp.value = "";
+        }
+        inp.classList.remove("input-oob");
+        return;
+      }
+      if (inp.type === "text" || isSelect) {
+        inp.value = String(raw);
+      } else if (isInt) {
+        inp.value = String(Math.round(Number(raw)));
+      } else {
+        inp.value = Number((Number(raw) * scale).toFixed(4));
+      }
       inp.classList.toggle("input-oob", path === "mission.relative_humidity_pct" && Number(raw) > 90);
     });
+    updateTaillessTwinBoomNotice();
     updateAirfoilHintEl(el("airfoilLabelHint"), state.spec.airfoil);
     refreshPresetDiffPreview("airfoil", "sidebar");
     refreshPresetDiffPreview("battery", "sidebar");
+    refreshPresetDiffPreview("rigid_skin", "sidebar");
   }
 
   async function refreshGate3() {
@@ -2361,8 +2663,10 @@
     state.spec = data.spec;
     state.pendingAirfoilPresetId = null;
     state.pendingBatteryPresetId = null;
+    state.pendingRigidSkinPresetId = null;
     if (el("airfoilPresetSelect")) el("airfoilPresetSelect").value = "";
     if (el("batteryPresetSelect")) el("batteryPresetSelect").value = "";
+    if (el("rigidSkinPresetSelect")) el("rigidSkinPresetSelect").value = "";
     syncSidebarFromSpec();
     el("configSelect").value = "__sample__";
   }
@@ -2376,8 +2680,10 @@
     state.spec = data.spec;
     state.pendingAirfoilPresetId = null;
     state.pendingBatteryPresetId = null;
+    state.pendingRigidSkinPresetId = null;
     if (el("airfoilPresetSelect")) el("airfoilPresetSelect").value = "";
     if (el("batteryPresetSelect")) el("batteryPresetSelect").value = "";
+    if (el("rigidSkinPresetSelect")) el("rigidSkinPresetSelect").value = "";
     syncSidebarFromSpec();
     setStatus(t("statusConfigLoaded")(data.filename), false);
   }
@@ -2580,14 +2886,24 @@
         if (!state.spec) return;
         const path = inp.dataset.bind;
         const scale = Number(inp.dataset.scale || 1);
-        if (inp.type === "text") {
+        const isSelect = inp.tagName === "SELECT" || inp.type === "select-one";
+        const isNullable = inp.dataset.nullable === "true";
+        const isInt = inp.dataset.int === "true";
+        if (inp.type === "text" || isSelect) {
           setPath(state.spec, path, inp.value);
+        } else if (isNullable && inp.value.trim() === "") {
+          setPath(state.spec, path, null);
+        } else if (isInt) {
+          const v = parseInt(inp.value, 10);
+          if (!Number.isFinite(v) || v < 1) return;
+          setPath(state.spec, path, v);
         } else {
           const v = parseFloat(inp.value);
           if (!Number.isFinite(v)) return;
           setPath(state.spec, path, v / scale);
           inp.classList.toggle("input-oob", path === "mission.relative_humidity_pct" && v / scale > 90);
         }
+        updateTaillessTwinBoomNotice();
         if (path.startsWith("airfoil.")) {
           updateAirfoilHintEl(el("airfoilLabelHint"), state.spec.airfoil);
           refreshPresetDiffPreview("airfoil", "sidebar");
@@ -2623,6 +2939,13 @@
     el("applyBatteryPresetBtn")?.addEventListener("click", () => applyPresetSelection("battery", "sidebar"));
     el("cancelBatteryPresetBtn")?.addEventListener("click", () => cancelPresetSelection("battery", "sidebar"));
 
+    el("rigidSkinPresetSelect")?.addEventListener("change", (e) => {
+      state.pendingRigidSkinPresetId = e.target.value || null;
+      refreshPresetDiffPreview("rigid_skin", "sidebar");
+    });
+    el("applyRigidSkinPresetBtn")?.addEventListener("click", () => applyPresetSelection("rigid_skin", "sidebar"));
+    el("cancelRigidSkinPresetBtn")?.addEventListener("click", () => cancelPresetSelection("rigid_skin", "sidebar"));
+
     // YAML Import / Export
     const dz = el("yamlDropzone");
     const fi = el("yamlFileInput");
@@ -2646,7 +2969,7 @@
       syncSidebarFromSpec();
       try {
         await runSolve();
-        toast("已套用完整 12 子系統與 BOM 設定", "ok");
+        toast("已套用完整 13 子系統與 BOM 設定", "ok");
       } catch (err) {
         setStatus(t("statusSolveFail")(err.message), true);
         toast(err.message, "danger");
@@ -2784,9 +3107,9 @@
     try {
       const [cfgList, presetsData] = await Promise.all([
         apiJson("/api/configs"),
-        apiJson("/api/presets").catch(() => ({ airfoils: [], batteries: [] })),
+        apiJson("/api/presets").catch(() => ({ airfoils: [], batteries: [], rigid_skins: [] })),
       ]);
-      state.presets = presetsData || { airfoils: [], batteries: [] };
+      state.presets = presetsData || { airfoils: [], batteries: [], rigid_skins: [] };
       populatePresetSelects();
       state.availableConfigs = cfgList.configs || [];
       const sel = el("configSelect");

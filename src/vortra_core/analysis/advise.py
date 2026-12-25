@@ -147,6 +147,16 @@ _ADVICE_CATALOG: dict[str, tuple[str, str, list[str], list[str]]] = {
         ],
         ["wing.rib_spacing_m", "cardboard.coating_factor", "aspect_ratio"],
     ),
+    "SF_skin,rigid": (
+        "ADV-SKIN-RIGID",
+        "Rigid/composite wing skin shear-buckling SF is below 2.0.",
+        [
+            "Increase rigid_skin.t_skin_m to raise panel shear buckling resistance and lower shear stress.",
+            "Reduce wing.rib_spacing_m to shorten unsupported shear panel width.",
+            "Select higher-modulus/shear-allowable layup (rigid_skin.E_skin_pa, rigid_skin.tau_allow_pa) or verify coupon test data.",
+        ],
+        ["rigid_t_skin_m", "rigid_tau_allow_pa", "wing.rib_spacing_m"],
+    ),
     "SF_joints": (
         "ADV-JOINTS",
         "Bolted or CF-PETG printed joint safety factor is below 2.0.",
@@ -244,6 +254,15 @@ _ADVICE_CATALOG: dict[str, tuple[str, str, list[str], list[str]]] = {
         ],
         ["tail.volume_v", "tail.ar_v", "fuselage.length_m"],
     ),
+    "OEI_margin": (
+        "ADV-OEI",
+        "One-engine-inoperative (OEI) cruise thrust margin is below 1.0.",
+        [
+            "Increase propulsion.static_thrust_n per motor or add motors (n_motors) so (n_motors - 1) motors sustain cruise drag.",
+            "Reduce aerodynamic drag (cd0, v_cruise_ms) or aircraft weight to lower cruise thrust required.",
+        ],
+        ["propulsion.static_thrust_n", "v_cruise_ms", "aspect_ratio"],
+    ),
 }
 
 
@@ -291,6 +310,20 @@ def advise(
         cat = _ADVICE_CATALOG.get(chk.symbol)
         if cat is not None:
             adv_id, msg, actions, fallback_levers = cat
+            if spec.tail.tail_type == "tailless" and chk.symbol == "SM_C1":
+                msg = "Loaded static margin (C1) is outside the [5%, 12%] MAC tailless stability corridor."
+                actions = [
+                    "Shift payload_x_m, battery x_arm_m, or wing.x_spar_m to move C1 CG inside [5%, 12%] MAC.",
+                    "Adjust wing.sweep_qc_deg or airfoil reflex camber if CG travel is constrained.",
+                ]
+                fallback_levers = ["mission.payload_x_m", "wing.x_spar_m", "wing.sweep_qc_deg"]
+            elif spec.tail.tail_type == "tailless" and chk.symbol == "SM_C3":
+                msg = "Empty static margin (C3) is outside the [5%, 15%] MAC tailless stability corridor."
+                actions = [
+                    "Rebalance fixed avionics/battery x_arm_m to keep empty CG within [5%, 15%] MAC.",
+                    "Adjust wing.x_spar_m or wing.sweep_qc_deg relative to fuselage datum.",
+                ]
+                fallback_levers = ["wing.x_spar_m", "wing.sweep_qc_deg", "battery.mass_kg"]
         else:
             adv_id = f"ADV-{chk.symbol}"
             msg = f"{chk.name} ({chk.symbol}={chk.value:.4g} {chk.unit}) missed target {chk.threshold}."

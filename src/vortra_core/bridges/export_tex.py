@@ -117,6 +117,21 @@ def export_tex(
         ]
     )
 
+    boom_desc = (
+        f"{spec.structure.boom_layout} (N/A under tailless)"
+        if spec.tail.tail_type == "tailless" and spec.structure.boom_layout == "twin_boom"
+        else spec.structure.boom_layout
+    )
+    oei_desc = (
+        f", OEI_margin={_fmt_num(float(solved.propulsion.oei_thrust_margin or 0.0), '.2f')}"
+        if spec.propulsion.n_motors >= 2
+        else ""
+    )
+    topo_summary = (
+        f"tail_type={spec.tail.tail_type}, boom_layout={boom_desc}, "
+        f"skin_mode={spec.structure.skin_mode}, n_motors={spec.propulsion.n_motors}{oei_desc}"
+    )
+
     lines: list[str] = [
         r"\documentclass[11pt,a4paper]{article}",
         *preamble_encoding,
@@ -136,6 +151,7 @@ def export_tex(
         r"\section{Executive Summary}",
         r"\begin{itemize}",
         rf"  \item \textbf{{Configuration}}: \texttt{{{esc(spec.name)}}} ({esc(spec.description or 'Fixed-wing UAV')})",
+        rf"  \item \textbf{{Topology}}: \texttt{{{esc(topo_summary)}}}",
         rf"  \item \textbf{{Weight Caliber}}: \texttt{{{esc(solved.caliber)}}} ($W_{{\text{{act}}}} = {solved.mass.w_act_kg:.4f}\text{{ kg}}$, $\text{{OEW}} = {solved.mass.oew_kg:.4f}\text{{ kg}}$, $\text{{MTOW}}_{{\text{{des}}}} = {solved.mass.mtow_des_kg:.4f}\text{{ kg}}$)",
         rf"  \item \textbf{{Flight Condition}}: $T = {spec.mission.temperature_c:.1f}^\circ\text{{C}}$, $\text{{alt}} = {spec.mission.altitude_m:.1f}\text{{ m}}$, $\text{{RH}} = {spec.mission.relative_humidity_pct:.1f}\%$, $V_{{\text{{cr}}}} = {spec.mission.v_cruise_ms:.2f}\text{{ m/s}}$",
         rf"  \item \textbf{{Taint Tracking}}: {solved.taint_pct:.2f}\%" if solved.taint_pct is not None else r"  \item \textbf{Taint Tracking}: N/A",
@@ -186,9 +202,10 @@ def export_tex(
         ]
     )
     for chk in [*solved.redlines.hard_checks, *solved.redlines.diagnostic_checks]:
+        val_str = "N/A" if chk.status == "N/A" else f"{_fmt_num(chk.value)} {esc(chk.unit)}"
         lines.append(
             rf"{esc(chk.tier)} & \texttt{{{esc(chk.symbol)}}} & {esc(chk.name)} & "
-            rf"{_fmt_num(chk.value)} {esc(chk.unit)} & {esc(chk.threshold)} & {esc(chk.status)} \\"
+            rf"{val_str} & {esc(chk.threshold)} & {esc(chk.status)} \\"
         )
     lines.extend([r"\bottomrule", r"\end{longtable}"])
 
@@ -235,11 +252,16 @@ def export_tex(
             r"\midrule",
         ]
     )
+    is_rigid_skin = spec.structure.skin_mode == "composite_or_rigid"
     for kpi_name in ("v_stall_ms", "l_over_d", "sm_c1", "t_real_min", "sf_spar", "sf_skin_80", "sf_skin_90", "i_sag_pk_a"):
         if kpi_name in mc.kpis:
+            if is_rigid_skin and kpi_name == "sf_skin_90":
+                lines.append(r"\texttt{sf\_skin\_90} & N/A & N/A & N/A & N/A & N/A \\")
+                continue
+            disp_name = "sf_skin_rigid" if (is_rigid_skin and kpi_name == "sf_skin_80") else kpi_name
             st = mc.kpis[kpi_name]
             lines.append(
-                rf"\texttt{{{esc(kpi_name)}}} & {_fmt_num(st.p5)} & {_fmt_num(st.p50)} & "
+                rf"\texttt{{{esc(disp_name)}}} & {_fmt_num(st.p5)} & {_fmt_num(st.p50)} & "
                 rf"{_fmt_num(st.p95)} & {_fmt_num(st.mean)} & {_fmt_num(st.std)} \\"
             )
     lines.extend([r"\bottomrule", r"\end{longtable}", "", r"\begin{thebibliography}{99}"])

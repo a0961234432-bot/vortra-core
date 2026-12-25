@@ -104,8 +104,14 @@ def export_html(
         return f if math.isfinite(f) else fallback
 
     fuse_len = _finite_or(spec.fuselage.length_m, 1.1)
+    span_m = _finite_or(spec.wing.span_m, 1.8)
+    y_boom_m = (
+        _finite_or(spec.structure.y_boom_m, 0.25 * span_m)
+        if spec.structure.y_boom_m is not None
+        else 0.25 * span_m
+    )
     planform_meta = {
-        "span_m": _finite_or(spec.wing.span_m, 1.8),
+        "span_m": span_m,
         "taper_ratio": _finite_or(spec.wing.taper_ratio, 0.7),
         "sweep_qc_deg": _finite_or(spec.wing.sweep_qc_deg, 0.0),
         "fuse_len_m": fuse_len,
@@ -114,6 +120,15 @@ def export_html(
         "arm_h_m": _finite_or(spec.tail.arm_h_m, 0.65),
         "ar_h": _finite_or(spec.tail.ar_h, 4.0),
         "x_spar_m": _finite_or(spec.wing.x_spar_m, fuse_len * 0.32),
+        "tail_type": spec.tail.tail_type,
+        "v_tail_dihedral_deg": _finite_or(spec.tail.v_tail_dihedral_deg, 35.0),
+        "winglet_area_m2": _finite_or(spec.tail.winglet_area_m2, 0.0),
+        "boom_layout": spec.structure.boom_layout,
+        "y_boom_m": y_boom_m,
+        "boom_length_m": _finite_or(spec.structure.boom_length_m, 0.70),
+        "boom_od_m": _finite_or(spec.structure.boom_od_m, 0.028),
+        "skin_mode": spec.structure.skin_mode,
+        "n_motors": int(spec.propulsion.n_motors),
     }
 
     payload = _sanitize_json(
@@ -265,6 +280,7 @@ def export_html(
   .pass {{ color: var(--status-ok); border-color: var(--status-ok); background: color-mix(in srgb, var(--status-ok) 12%, transparent); }}
   .warn {{ color: var(--status-warn); border-color: var(--status-warn); background: color-mix(in srgb, var(--status-warn) 12%, transparent); }}
   .fail {{ color: var(--status-danger); border-color: var(--status-danger); background: color-mix(in srgb, var(--status-danger) 12%, transparent); }}
+  .info, .na {{ color: var(--status-info); border-color: var(--status-info); background: color-mix(in srgb, var(--status-info) 12%, transparent); }}
   .kpi-grid {{
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -489,8 +505,10 @@ const VORTRA_DATA = {json_blob};
       hdrMatrix: "多構型比較矩陣", mxConfig: "構型", mxRedlines: "紅線",
       passBadge: "硬紅線全數通過 PASS", failBadge: "存在開放警告/未通過 WARN/FAIL", caliberLbl: "口徑",
       kOew: "空重 OEW", kWact: "起飛總重 W_act", kVs: "失速速度 V_s", kLd: "升阻比 L/D",
-      kSm: "靜穩定裕度 SM_C1", kTreal: "實飛航時 t_real", kSfSpar: "大樑安全係數 SF_spar",
-      kSfSkin90: "90% 濕度蒙皮 SF_skin,90", kTaint: "假設汙染率 Taint %", kMcPass: "蒙地卡羅通過率 MC Pass"
+      kSm: "靜穩定裕度 SM_C1", kSmTailless: "靜穩定裕度 SM_C1 [5-12%]",
+      kTreal: "實飛航時 t_real", kSfSpar: "大樑安全係數 SF_spar",
+      kSfSkin90: "90% 濕度蒙皮 SF_skin,90", kSfSkinRigid: "剛性蒙皮 SF_skin,rigid",
+      kOei: "單發失效推力裕度 OEI", kTaint: "假設汙染率 Taint %", kMcPass: "蒙地卡羅通過率 MC Pass"
     }},
     "en": {{
       reportPrefix: "vortra-core Offline Report: ",
@@ -507,8 +525,10 @@ const VORTRA_DATA = {json_blob};
       hdrMatrix: "Multi-Configuration Comparison Matrix", mxConfig: "Config", mxRedlines: "Redlines",
       passBadge: "HARD REDLINES PASS", failBadge: "OPEN WARNS / FAILS", caliberLbl: "Caliber",
       kOew: "OEW", kWact: "W_act", kVs: "V_stall", kLd: "L/D",
-      kSm: "SM_C1", kTreal: "t_real", kSfSpar: "SF_spar",
-      kSfSkin90: "SF_skin,90", kTaint: "Taint %", kMcPass: "MC Pass"
+      kSm: "SM_C1", kSmTailless: "SM_C1 [5-12%]",
+      kTreal: "t_real", kSfSpar: "SF_spar",
+      kSfSkin90: "SF_skin,90", kSfSkinRigid: "SF_skin,rigid",
+      kOei: "OEI Margin", kTaint: "Taint %", kMcPass: "MC Pass"
     }}
   }};
 
@@ -520,6 +540,10 @@ const VORTRA_DATA = {json_blob};
 
   function renderLangTexts() {{
     const d = I18N[currentLang] || I18N["zh-TW"];
+    const pf = VORTRA_DATA.planform || {{}};
+    const tailType = pf.tail_type || "conventional";
+    const skinMode = pf.skin_mode || "corrugated_cardboard";
+    const nMotors = Math.max(1, Math.round(numOr(pf.n_motors, numOr(b.propulsion?.n_motors, 1))));
     document.documentElement.lang = currentLang === "en" ? "en" : "zh-Hant";
     document.querySelectorAll("[data-i18n]").forEach(el => {{
       const k = el.getAttribute("data-i18n");
@@ -532,15 +556,20 @@ const VORTRA_DATA = {json_blob};
     const smVal = b.stability && Number.isFinite(Number(b.stability.sm_c1))
       ? (Number(b.stability.sm_c1) * 100).toFixed(2) + " %"
       : "N/A";
+    const skinKpi = skinMode === "composite_or_rigid"
+      ? [d.kSfSkinRigid, fmtNum(b.structures?.sf_skin_rigid ?? b.structures?.sf_skin_80, 2)]
+      : [d.kSfSkin90, fmtNum(b.structures?.sf_skin_90, 2)];
+    const smLabel = tailType === "tailless" ? d.kSmTailless : d.kSm;
     const kpis = [
       [d.kOew, fmtNum(b.mass?.oew_kg, 3) + " kg"],
       [d.kWact, fmtNum(b.mass?.w_act_kg, 3) + " kg"],
       [d.kVs, fmtNum(b.aerodynamics?.v_stall_ms, 2) + " m/s"],
       [d.kLd, fmtNum(b.aerodynamics?.l_over_d, 2)],
-      [d.kSm, smVal],
+      [smLabel, smVal],
       [d.kTreal, fmtNum(b.propulsion?.t_real_min, 1) + " min"],
       [d.kSfSpar, fmtNum(b.structures?.sf_spar, 2)],
-      [d.kSfSkin90, fmtNum(b.structures?.sf_skin_90, 2)],
+      skinKpi,
+      ...(nMotors >= 2 ? [[d.kOei, fmtNum(b.propulsion?.oei_thrust_margin, 2)]] : []),
       [d.kTaint, b.taint_pct != null && Number.isFinite(Number(b.taint_pct)) ? Number(b.taint_pct).toFixed(1) + " %" : "N/A"],
       [d.kMcPass, mcRate]
     ];
@@ -571,6 +600,15 @@ const VORTRA_DATA = {json_blob};
     const arH = Math.max(1.0, numOr(pf.ar_h, 4.0));
     const xSparM = numOr(pf.x_spar_m, xRootQcM);
 
+    const tailType = pf.tail_type || "conventional";
+    const vDihedralDeg = Math.max(1, Math.min(84, numOr(pf.v_tail_dihedral_deg, 35)));
+    const wingletAreaM2 = Math.max(0, numOr(pf.winglet_area_m2, 0));
+    const boomLayout = pf.boom_layout || "single_boom";
+    const yBoomM = Math.max(0.01, Math.min(0.49 * spanM, numOr(pf.y_boom_m, 0.25 * spanM)));
+    const boomLenM = Math.max(0.1, numOr(pf.boom_length_m, 0.7));
+    const boomOdM = Math.max(0.005, numOr(pf.boom_od_m, 0.028));
+    const nMotors = Math.max(1, Math.round(numOr(pf.n_motors, numOr(b.propulsion?.n_motors, 1))));
+
     const sHM2 = Math.max(0.005, numOr(g.s_h_m2, 0.12));
     const cRM = Math.max(0.05, numOr(g.c_r_m, 0.3));
     const cTM = Math.max(0.02, numOr(g.c_t_m, cRM * taper));
@@ -578,9 +616,24 @@ const VORTRA_DATA = {json_blob};
     const cgC1Mm = numOr(b.mass?.cg_c1_mm, fuseLenM * 350);
     const smC1 = numOr(b.stability?.sm_c1, 0.0);
 
-    const bHRaw = Math.sqrt(Math.max(0.01, sHM2 * arH));
-    const cHRaw = sHM2 / Math.max(0.1, bHRaw);
-    const maxExtentX = Math.max(fuseLenM, xRootQcM + armHM + cHRaw * 0.75);
+    let bHRaw = 0;
+    let cHRaw = 0;
+    let maxExtentX = fuseLenM;
+    if (tailType === "tailless") {{
+      const xWingTeMax = xRootQcM + Math.max(0.75 * cRM, 0.5 * spanM * Math.tan(sweepRad) + 0.75 * cTM);
+      maxExtentX = Math.max(fuseLenM, xWingTeMax);
+    }} else if (tailType === "v_tail") {{
+      const sVtailTot = Math.max(0.005, numOr(g.s_vtail_tot_m2, sHM2 + numOr(g.s_v_m2, 0.04)));
+      const bVtailRaw = Math.sqrt(Math.max(0.01, sVtailTot * arH));
+      cHRaw = sVtailTot / Math.max(0.1, bVtailRaw);
+      bHRaw = bVtailRaw * Math.cos(vDihedralDeg * Math.PI / 180);
+      maxExtentX = Math.max(fuseLenM, xRootQcM + armHM + cHRaw * 0.75);
+    }} else {{
+      bHRaw = Math.sqrt(Math.max(0.01, sHM2 * arH));
+      cHRaw = sHM2 / Math.max(0.1, bHRaw);
+      maxExtentX = Math.max(fuseLenM, xRootQcM + armHM + cHRaw * 0.75);
+    }}
+
     const scale = Math.max(1e-3, Math.min(440 / Math.max(0.8, maxExtentX), 84 / Math.max(0.5, spanM * 0.5)));
     const cx0 = (640 - maxExtentX * scale) * 0.5;
     const cy = 112;
@@ -597,25 +650,76 @@ const VORTRA_DATA = {json_blob};
     const bH = bHRaw * scale;
     const cH = cHRaw * scale;
     const xSpar = cx0 + xSparM * scale;
-    const xCg = Math.max(cx0 + 12, Math.min(cx0 + fLen - 12, cx0 + (cgC1Mm / 1000) * scale));
-    const xNp = Math.max(cx0 + 12, Math.min(cx0 + fLen - 12, xCg + smC1 * macM * scale));
+    const xBoundMax = cx0 + Math.max(fLen, maxExtentX * scale) - 12;
+    const xCg = Math.max(cx0 + 12, Math.min(xBoundMax, cx0 + (cgC1Mm / 1000) * scale));
+    const xNp = Math.max(cx0 + 12, Math.min(xBoundMax, xCg + smC1 * macM * scale));
 
     const wingPath = `M ${{xLeRoot}} ${{cy - fWid * 0.35}} L ${{xLeTip}} ${{cy - halfB}} L ${{xTeTip}} ${{cy - halfB}} L ${{xTeRoot}} ${{cy - fWid * 0.35}} L ${{xTeRoot}} ${{cy + fWid * 0.35}} L ${{xTeTip}} ${{cy + halfB}} L ${{xLeTip}} ${{cy + halfB}} L ${{xLeRoot}} ${{cy + fWid * 0.35}} Z`;
     const fusePath = `M ${{cx0}} ${{cy - fWid * 0.35}} Q ${{cx0 - 14}} ${{cy}} ${{cx0}} ${{cy + fWid * 0.35}} L ${{cx0 + fLen * 0.55}} ${{cy + fWid * 0.5}} L ${{cx0 + fLen}} ${{cy + fWid * 0.16}} L ${{cx0 + fLen}} ${{cy - fWid * 0.16}} L ${{cx0 + fLen * 0.55}} ${{cy - fWid * 0.5}} Z`;
-    const hTailPath = `M ${{xTailQc - cH * 0.3}} ${{cy - fWid * 0.16}} L ${{xTailQc - cH * 0.15}} ${{cy - bH * 0.5}} L ${{xTailQc + cH * 0.55}} ${{cy - bH * 0.5}} L ${{xTailQc + cH * 0.65}} ${{cy + bH * 0.5}} L ${{xTailQc - cH * 0.15}} ${{cy + bH * 0.5}} L ${{xTailQc - cH * 0.3}} ${{cy + fWid * 0.16}} Z`;
+
+    let tailMarkup = "";
+    if (tailType === "conventional") {{
+      const hTailPath = `M ${{xTailQc - cH * 0.3}} ${{cy - fWid * 0.16}} L ${{xTailQc - cH * 0.15}} ${{cy - bH * 0.5}} L ${{xTailQc + cH * 0.55}} ${{cy - bH * 0.5}} L ${{xTailQc + cH * 0.65}} ${{cy + bH * 0.5}} L ${{xTailQc - cH * 0.15}} ${{cy + bH * 0.5}} L ${{xTailQc - cH * 0.3}} ${{cy + fWid * 0.16}} Z`;
+      tailMarkup = `<path d="${{hTailPath}}" fill="${{cInfo}}" fill-opacity="0.18" stroke="${{cInfo}}" stroke-width="1.3" />`
+        + `<rect x="${{xTailQc - 4}}" y="${{cy - 3.5}}" width="${{Math.max(16, cH * 0.7)}}" height="7" rx="2" fill="${{cAccent}}" />`;
+    }} else if (tailType === "v_tail") {{
+      const vTailPath = `M ${{xTailQc - cH * 0.25}} ${{cy - fWid * 0.16}} L ${{xTailQc - cH * 0.05}} ${{cy - bH * 0.5}} L ${{xTailQc + cH * 0.60}} ${{cy - bH * 0.5}} L ${{xTailQc + cH * 0.60}} ${{cy + bH * 0.5}} L ${{xTailQc - cH * 0.05}} ${{cy + bH * 0.5}} L ${{xTailQc - cH * 0.25}} ${{cy + fWid * 0.16}} Z`;
+      tailMarkup = `<path d="${{vTailPath}}" fill="${{cInfo}}" fill-opacity="0.22" stroke="${{cInfo}}" stroke-width="1.4" stroke-dasharray="4 2" />`
+        + `<line x1="${{xTailQc}}" y1="${{cy}}" x2="${{xTailQc + cH * 0.25}}" y2="${{cy - bH * 0.48}}" stroke="${{cAccent}}" stroke-width="1.8" />`
+        + `<line x1="${{xTailQc}}" y1="${{cy}}" x2="${{xTailQc + cH * 0.25}}" y2="${{cy + bH * 0.48}}" stroke="${{cAccent}}" stroke-width="1.8" />`;
+    }} else if (tailType === "tailless" && wingletAreaM2 > 0) {{
+      const wlW = Math.max(8, xTeTip - xLeTip);
+      tailMarkup = `<rect x="${{xLeTip}}" y="${{cy - halfB - 5}}" width="${{wlW}}" height="5" rx="1.5" fill="${{cInfo}}" fill-opacity="0.45" stroke="${{cInfo}}" stroke-width="1.2" />`
+        + `<rect x="${{xLeTip}}" y="${{cy + halfB}}" width="${{wlW}}" height="5" rx="1.5" fill="${{cInfo}}" fill-opacity="0.45" stroke="${{cInfo}}" stroke-width="1.2" />`;
+    }}
+
+    let boomMarkup = "";
+    if (boomLayout === "twin_boom" && tailType !== "tailless") {{
+      const yBoomPx = Math.max(fWid * 0.6, Math.min(halfB * 0.92, yBoomM * scale));
+      const xBoomStart = xRootQc - 0.1 * cRM * scale;
+      const xBoomEnd = Math.max(xBoomStart + boomLenM * scale, xTailQc + cH * 0.35);
+      const boomLenPx = Math.max(18, xBoomEnd - xBoomStart);
+      const boomW = Math.max(3, Math.min(8, boomOdM * scale * 1.4));
+      boomMarkup = `<rect x="${{xBoomStart}}" y="${{cy - yBoomPx - boomW * 0.5}}" width="${{boomLenPx}}" height="${{boomW}}" rx="1.5" fill="${{cElev}}" stroke="${{cBorder}}" stroke-width="1.1" />`
+        + `<rect x="${{xBoomStart}}" y="${{cy + yBoomPx - boomW * 0.5}}" width="${{boomLenPx}}" height="${{boomW}}" rx="1.5" fill="${{cElev}}" stroke="${{cBorder}}" stroke-width="1.1" />`;
+    }}
+
+    const motorOffsets = [];
+    if (nMotors === 1) {{
+      motorOffsets.push(0);
+    }} else {{
+      if (nMotors % 2 === 1) motorOffsets.push(0);
+      const nPairs = Math.floor(nMotors / 2);
+      for (let i = 0; i < nPairs; i++) {{
+        const frac = 0.24 + (i * 0.52) / Math.max(1, nPairs);
+        const yOff = Math.min(halfB * 0.85, Math.max(fWid * 0.75, halfB * frac));
+        motorOffsets.push(-yOff, yOff);
+      }}
+    }}
+    const propHalfR = Math.max(6, Math.min(14, halfB * 0.12));
+    const motorMarkup = motorOffsets.map(dy => {{
+      const spanFrac = dy === 0 ? 0 : Math.min(1, Math.abs(dy) / Math.max(1, halfB));
+      const xLeAtY = dy === 0 ? cx0 : xLeRoot + spanFrac * (xLeTip - xLeRoot);
+      const nacX = xLeAtY - 6;
+      const nacY = cy + dy - 3;
+      const propX = xLeAtY - 8;
+      return `<rect x="${{nacX}}" y="${{nacY}}" width="12" height="6" rx="2" fill="${{cText}}" fill-opacity="0.75" />`
+        + `<line x1="${{propX}}" y1="${{cy + dy - propHalfR}}" x2="${{propX}}" y2="${{cy + dy + propHalfR}}" stroke="${{cWarn}}" stroke-width="2" stroke-linecap="round" />`;
+    }}).join("");
 
     svg.innerHTML = `
       <line x1="20" y1="${{cy}}" x2="620" y2="${{cy}}" stroke="${{cBorder}}" stroke-dasharray="4 4" stroke-width="1" />
+      ${{boomMarkup}}
       <path d="${{wingPath}}" fill="${{cAccent}}" fill-opacity="0.20" stroke="${{cAccent}}" stroke-width="1.4" />
       <line x1="${{xSpar}}" y1="${{cy - halfB * 0.94}}" x2="${{xSpar}}" y2="${{cy + halfB * 0.94}}" stroke="${{cInfo}}" stroke-width="2.2" />
-      <path d="${{hTailPath}}" fill="${{cInfo}}" fill-opacity="0.18" stroke="${{cInfo}}" stroke-width="1.3" />
+      ${{tailMarkup}}
       <path d="${{fusePath}}" fill="${{cElev}}" stroke="${{cBorder}}" stroke-width="1.3" />
-      <rect x="${{xTailQc - 4}}" y="${{cy - 3.5}}" width="${{Math.max(16, cH * 0.7)}}" height="7" rx="2" fill="${{cAccent}}" />
+      ${{motorMarkup}}
       <circle cx="${{xCg}}" cy="${{cy}}" r="5" fill="${{cOk}}" stroke="${{cText}}" stroke-width="1.2" />
       <text x="${{xCg - 10}}" y="${{cy - 14}}" text-anchor="end" fill="${{cOk}}" font-size="10" font-weight="700" font-family="JetBrains Mono, Consolas, monospace">CG</text>
       <polygon points="${{xNp}},${{cy - 5}} ${{xNp + 4.5}},${{cy + 4}} ${{xNp - 4.5}},${{cy + 4}}" fill="${{cWarn}}" stroke="${{cText}}" stroke-width="1" />
       <text x="${{xNp + 10}}" y="${{cy + 20}}" text-anchor="start" fill="${{cWarn}}" font-size="10" font-weight="700" font-family="JetBrains Mono, Consolas, monospace">NP</text>
-      <text x="16" y="18" fill="${{cMuted}}" font-size="10" font-family="JetBrains Mono, Consolas, monospace">S=${{fmtNum(g.s_w_m2, 3)}} m² · MAC=${{fmtNum(g.mac_m, 3)}} m</text>
+      <text x="16" y="18" fill="${{cMuted}}" font-size="10" font-family="JetBrains Mono, Consolas, monospace">S=${{fmtNum(g.s_w_m2, 3)}} m² · MAC=${{fmtNum(g.mac_m, 3)}} m · ${{escapeHtml(tailType)}} / ${{escapeHtml(boomLayout)}} · ${{nMotors}}M</text>
     `;
     const smPctText = Number.isFinite(Number(b.stability?.sm_c1)) ? (Number(b.stability.sm_c1) * 100).toFixed(1) + "%" : "N/A";
     document.getElementById("smSummary").textContent = `CG=${{fmtNum(b.mass?.cg_c1_mm, 1)}} mm · SM_C1=${{smPctText}}`;
@@ -942,12 +1046,13 @@ const VORTRA_DATA = {json_blob};
   // Redlines & Matrix
   const allChecks = [...(b.redlines?.hard_checks || []), ...(b.redlines?.diagnostic_checks || [])];
   document.querySelector("#redlineTable tbody").innerHTML = allChecks.map(c => {{
-    const cls = c.status === "PASS" ? "pass" : (c.status === "WARN" ? "warn" : "fail");
+    const cls = c.status === "PASS" ? "pass" : (c.status === "WARN" ? "warn" : (c.status === "N/A" ? "info" : "fail"));
+    const valStr = c.status === "N/A" ? "N/A" : `${{fmtNum(c.value, 4)}} ${{escapeHtml(c.unit)}}`;
     return `<tr>
       <td>${{escapeHtml(c.tier)}}</td>
       <td class="mono">${{escapeHtml(c.symbol)}}</td>
       <td>${{escapeHtml(c.name)}}</td>
-      <td class="mono">${{fmtNum(c.value, 4)}} ${{escapeHtml(c.unit)}}</td>
+      <td class="mono">${{valStr}}</td>
       <td class="mono">${{escapeHtml(c.threshold)}}</td>
       <td class="mono">${{fmtNum(c.margin, 4)}}</td>
       <td><span class="badge ${{cls}}">${{escapeHtml(c.status)}}</span></td>

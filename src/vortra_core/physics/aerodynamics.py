@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from vortra_core.exceptions import PhysicsDomainError, PhysicsValidationError
+from vortra_core.exceptions import PhysicsDomainError, PhysicsValidationError, PhysicsWarning
 from vortra_core.physics.atmosphere import (
     G0_MS2,
     as_float64,
@@ -17,7 +17,13 @@ from vortra_core.physics.atmosphere import (
     require_positive,
 )
 from vortra_core.rag.registry import check_equation_bounds
-from vortra_core.schema.aircraft import AircraftSpec, FidelityLevel, FuselageShape
+from vortra_core.schema.aircraft import (
+    AircraftSpec,
+    BoomLayout,
+    FidelityLevel,
+    FuselageShape,
+    TailType,
+)
 
 
 def compute_fuselage_wetted_area(
@@ -120,14 +126,20 @@ def compute_cl_max_eff(
     sweep_qc_deg: float | np.ndarray,
     cm0: float | np.ndarray,
     mac_m: float | np.ndarray,
-    l_h_m: float | np.ndarray,
+    l_h_m: float | np.ndarray | None,
     cg_m: float | np.ndarray,
     x_spar_m: float | np.ndarray,
     fidelity: FidelityLevel = "L1",
     re_stall: float | np.ndarray | None = None,
+    tail_type: TailType = "conventional",
 ) -> dict[str, Any]:
     """Compute effective 3D CLmax with L0 flat 0.95 factor or L1 tail trim download."""
-    inputs = [cl_max_2d, s_exp_ratio, f_rough, dcl_flap, sweep_qc_deg, cm0, mac_m, l_h_m, cg_m, x_spar_m]
+    if tail_type not in ("conventional", "v_tail", "tailless"):
+        raise PhysicsValidationError(f"Unsupported tail_type: {tail_type}")
+
+    inputs: list[Any] = [cl_max_2d, s_exp_ratio, f_rough, dcl_flap, sweep_qc_deg, cm0, mac_m, cg_m, x_spar_m]
+    if tail_type != "tailless" and l_h_m is not None:
+        inputs.append(l_h_m)
     scalar = all(is_scalar_value(v) for v in inputs)
 
     cl2d = require_positive(cl_max_2d, "cl_max_2d")
@@ -137,25 +149,48 @@ def compute_cl_max_eff(
     sweep = as_float64(sweep_qc_deg, "sweep_qc_deg")
     cm = as_float64(cm0, "cm0")
     mac = require_positive(mac_m, "mac_m")
-    lh = require_positive(l_h_m, "l_h_m")
     cg = as_float64(cg_m, "cg_m")
     xspar = as_float64(x_spar_m, "x_spar_m")
 
-    warnings = []
-    if fidelity == "L0":
-        cl_base = 0.9 * cl2d * sexp * fr
-        delta_cl_trim = -0.05 * cl_base
-        cl_max_eff = cl_base * 0.95 + dcl_f
+    warnings: list[PhysicsWarning] = []
+    if tail_type == "tailless":
+        if fidelity == "L0":
+            cl_max_eff = 0.9 * cl2d * sexp * fr + dcl_f
+        else:
+            cl_max_eff = 0.9 * cl2d * np.cos(np.deg2rad(sweep)) * sexp * fr + dcl_f
+            bound_vals: dict[str, float | np.ndarray] = {"sweep_qc_deg": sweep}
+            if re_stall is not None:
+                bound_vals["reynolds"] = as_float64(re_stall, "re_stall")
+            warnings.extend(check_equation_bounds("L1_AERO_TRIM_CLMAX", bound_vals, subsystem="aerodynamics"))
+        delta_cl_trim = np.zeros_like(cl_max_eff, dtype=np.float64)
+        if bool(np.any(cm < 0.0)):
+            warnings.append(
+                PhysicsWarning(
+                    code="TAILLESS_REFLEX_WARN",
+                    subsystem="aerodynamics",
+                    parameter="cm0",
+                    value=float(np.min(cm)),
+                    message="Tailless configuration with cm0 < 0 requires reflex airfoil camber or elevon trim drag.",
+                )
+            )
     else:
-        cl_w_max = 0.9 * cl2d * np.cos(np.deg2rad(sweep)) * sexp * fr + dcl_f
-        x_cg_mac = (cg - (xspar - 0.30 * mac)) / mac
-        x_ac_wb_mac = 0.25
-        delta_cl_trim = cm * (mac / lh) + cl_w_max * ((x_cg_mac - x_ac_wb_mac) * mac / lh)
-        cl_max_eff = cl_w_max + delta_cl_trim
-        bound_vals: dict[str, float | np.ndarray] = {"sweep_qc_deg": sweep}
-        if re_stall is not None:
-            bound_vals["reynolds"] = as_float64(re_stall, "re_stall")
-        warnings.extend(check_equation_bounds("L1_AERO_TRIM_CLMAX", bound_vals, subsystem="aerodynamics"))
+        if l_h_m is None:
+            raise PhysicsValidationError("l_h_m must be provided when tail_type != 'tailless'")
+        lh = require_positive(l_h_m, "l_h_m")
+        if fidelity == "L0":
+            cl_base = 0.9 * cl2d * sexp * fr
+            delta_cl_trim = -0.05 * cl_base
+            cl_max_eff = cl_base * 0.95 + dcl_f
+        else:
+            cl_w_max = 0.9 * cl2d * np.cos(np.deg2rad(sweep)) * sexp * fr + dcl_f
+            x_cg_mac = (cg - (xspar - 0.30 * mac)) / mac
+            x_ac_wb_mac = 0.25
+            delta_cl_trim = cm * (mac / lh) + cl_w_max * ((x_cg_mac - x_ac_wb_mac) * mac / lh)
+            cl_max_eff = cl_w_max + delta_cl_trim
+            bound_vals = {"sweep_qc_deg": sweep}
+            if re_stall is not None:
+                bound_vals["reynolds"] = as_float64(re_stall, "re_stall")
+            warnings.extend(check_equation_bounds("L1_AERO_TRIM_CLMAX", bound_vals, subsystem="aerodynamics"))
 
     if bool(np.any(cl_max_eff <= 0.0)):
         raise PhysicsDomainError("Effective CL_max_eff must remain > 0")
@@ -199,7 +234,7 @@ def compute_aerodynamics_batch(
     fus_swet_l0_m2: float,
     cd_misc: float | np.ndarray,
     tail_cd: float | np.ndarray,
-    l_h_m: float | np.ndarray,
+    l_h_m: float | np.ndarray | None,
     gear_dq_m2: float | np.ndarray,
     v_cruise_ms: float | np.ndarray,
     v_stall_req_ms: float | np.ndarray,
@@ -209,13 +244,29 @@ def compute_aerodynamics_batch(
     a_ms: float | np.ndarray,
     fidelity: FidelityLevel = "L1",
     l2_cl_cd_override: tuple[np.ndarray, np.ndarray] | None = None,
+    tail_type: TailType = "conventional",
+    s_vtail_tot_m2: float | np.ndarray | None = None,
+    boom_layout: BoomLayout = "single_boom",
+    boom_od_m: float | np.ndarray | None = None,
+    boom_length_m: float | np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Vectorized aerodynamics kernel supporting scalar and (N,) float64 inputs."""
+    if tail_type not in ("conventional", "v_tail", "tailless"):
+        raise PhysicsValidationError(f"Unsupported tail_type: {tail_type}")
+    if boom_layout not in ("single_boom", "twin_boom"):
+        raise PhysicsValidationError(f"Unsupported boom_layout: {boom_layout}")
+
     scalar = (
         is_scalar_value(w_act_kg)
         and is_scalar_value(rho_kg_m3)
         and is_scalar_value(v_cruise_ms)
         and is_scalar_value(f_rough)
+        and is_scalar_value(span_m)
+        and is_scalar_value(aspect_ratio)
+        and is_scalar_value(s_w_m2)
+        and (s_vtail_tot_m2 is None or is_scalar_value(s_vtail_tot_m2))
+        and (boom_od_m is None or is_scalar_value(boom_od_m))
+        and (boom_length_m is None or is_scalar_value(boom_length_m))
     )
 
     w_act = require_positive(w_act_kg, "w_act_kg")
@@ -226,8 +277,12 @@ def compute_aerodynamics_batch(
     sw = require_positive(s_w_m2, "s_w_m2")
     cr = require_positive(c_r_m, "c_r_m")
     mac = require_positive(mac_m, "mac_m")
-    sh = require_positive(s_h_m2, "s_h_m2")
-    sv = require_positive(s_v_m2, "s_v_m2")
+    if tail_type == "tailless":
+        sh = require_nonneg(s_h_m2, "s_h_m2")
+        sv = require_nonneg(s_v_m2, "s_v_m2")
+    else:
+        sh = require_positive(s_h_m2, "s_h_m2")
+        sv = require_positive(s_v_m2, "s_v_m2")
     sexp = require_positive(s_exp_ratio, "s_exp_ratio")
     mask = require_nonneg(eff_mask_m, "eff_mask_m")
     tc = require_positive(tc_ratio, "tc_ratio")
@@ -256,6 +311,7 @@ def compute_aerodynamics_batch(
         x_spar_m=x_spar_m,
         fidelity=fidelity,
         re_stall=re_stall,
+        tail_type=tail_type,
     )
     cl_max_eff = as_float64(clm["cl_max_eff"], "cl_max_eff")
     delta_cl_trim = as_float64(clm["delta_cl_trim"], "delta_cl_trim")
@@ -292,9 +348,35 @@ def compute_aerodynamics_batch(
 
     cd0_f = cf_f * ff_f * 1.05 * swet_f / sw
     t_cd = require_positive(tail_cd, "tail.cd_t")
-    cd0_t = t_cd * 1.25 * 1.05 * 2.0 * (sh + sv) / sw
+    if tail_type == "conventional":
+        cd0_t = t_cd * 1.25 * 1.05 * 2.0 * (sh + sv) / sw
+    elif tail_type == "v_tail":
+        s_v_tot = (
+            (sh + sv)
+            if s_vtail_tot_m2 is None
+            else require_positive(s_vtail_tot_m2, "s_vtail_tot_m2")
+        )
+        cd0_t = t_cd * 1.25 * 1.05 * (2.04 * s_v_tot) / sw
+    else:  # "tailless"
+        cd0_t = t_cd * 1.05 * (2.0 * sv) / sw
+
     cd0_gear_misc = require_nonneg(gear_dq_m2, "gear.dq_m2") / sw + require_nonneg(cd_misc, "cd_misc") + require_nonneg(flap_dcd0, "flap_dcd0")
-    cd0 = cd0_w + cd0_f + cd0_t + cd0_gear_misc
+    cd0_pre_boom = cd0_w + cd0_f + cd0_t + cd0_gear_misc
+    if boom_layout == "twin_boom" and tail_type != "tailless":
+        if boom_od_m is None or boom_length_m is None:
+            raise PhysicsValidationError(
+                "boom_od_m and boom_length_m must be provided for twin_boom aerodynamic drag"
+            )
+        b_od = require_positive(boom_od_m, "boom_od_m")
+        b_len = require_positive(boom_length_m, "boom_length_m")
+        re_boom = rho * v_cr * b_len / mu
+        cf_boom = 0.455 / np.power(np.log10(np.maximum(re_boom, 10.0)), 2.58)
+        cd0_boom = cf_boom * 1.05 * (2.0 * math.pi * b_od * b_len) / sw
+        cd0 = cd0_pre_boom + cd0_boom
+        cd0_boom = np.broadcast_to(cd0_boom, cd0.shape)
+    else:
+        cd0 = cd0_pre_boom
+        cd0_boom = np.zeros_like(cd0, dtype=np.float64)
 
     if fidelity == "L0":
         oswald_e = np.minimum(0.84, np.maximum(0.77, 0.85 - 0.008 * (ar - 5.0)))
@@ -340,6 +422,7 @@ def compute_aerodynamics_batch(
         "cd0_f": maybe_scalar(cd0_f, scalar),
         "cd0_t": maybe_scalar(cd0_t, scalar),
         "cd0_gear_misc": maybe_scalar(cd0_gear_misc, scalar),
+        "cd0_boom": maybe_scalar(cd0_boom, scalar),
         "cd0": maybe_scalar(cd0, scalar),
         "oswald_e": maybe_scalar(oswald_e, scalar),
         "cl_cruise": maybe_scalar(cl_cruise, scalar),
@@ -400,4 +483,9 @@ def compute_aerodynamics(
         a_ms=atm["a"],
         fidelity=fidelity,
         l2_cl_cd_override=l2_cl_cd_override,
+        tail_type=spec.tail.tail_type,
+        s_vtail_tot_m2=geom.get("s_vtail_tot") if spec.tail.tail_type == "v_tail" else None,
+        boom_layout=spec.structure.boom_layout,
+        boom_od_m=spec.structure.boom_od_m,
+        boom_length_m=spec.structure.boom_length_m,
     )

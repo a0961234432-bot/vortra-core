@@ -239,8 +239,12 @@
                 <label for="inDcir"><span data-i18n="lblDcir">內阻 DCIR</span><span class="field-unit">mΩ</span></label>
                 <input id="inDcir" type="number" step="2" min="1" data-bind="battery.dcir_ohm" data-scale="1000" />
               </div>
+              <div class="field span-2" data-search="n_motors motors 馬達 顆數 propulsion">
+                <label for="inNMotors"><span data-i18n="lblNMotors">馬達數 n_motors</span><span class="field-unit">ea</span></label>
+                <input id="inNMotors" type="number" step="1" min="1" data-bind="propulsion.n_motors" data-int="true" />
+              </div>
               <div class="field" data-search="thrust 靜推力 propulsion">
-                <label for="inThrust"><span data-i18n="lblThrust">靜推力</span><span class="field-unit">N</span></label>
+                <label for="inThrust"><span data-i18n="lblThrust">靜推力 (單顆)</span><span class="field-unit">N</span></label>
                 <input id="inThrust" type="number" step="1" min="1" data-bind="propulsion.static_thrust_n" />
               </div>
               <div class="field" data-search="eta_p 槳效 propulsion">
@@ -256,6 +260,56 @@
               <svg class="chev" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6l4 4 4-4" /></svg>
             </button>
             <div class="accordion-body">
+              <div class="field" data-search="tail_type tail 尾翼 構型 conventional v_tail tailless">
+                <label for="inTailType"><span data-i18n="lblTailType">尾翼構型</span></label>
+                <select id="inTailType" data-bind="tail.tail_type" aria-label="Tail Type">
+                  <option value="conventional">conventional</option>
+                  <option value="v_tail">v_tail</option>
+                  <option value="tailless">tailless</option>
+                </select>
+              </div>
+              <div class="field" data-search="boom_layout boom 尾管 配置 single_boom twin_boom">
+                <label for="inBoomLayout"><span data-i18n="lblBoomLayout">尾管配置</span></label>
+                <select id="inBoomLayout" data-bind="structure.boom_layout" aria-label="Boom Layout">
+                  <option value="single_boom">single_boom</option>
+                  <option value="twin_boom">twin_boom</option>
+                </select>
+              </div>
+              <div id="taillessTwinBoomNotice" class="na-notice span-2" hidden>
+                <span class="badge info na">N/A</span>
+                <span data-i18n="taillessTwinBoomMsg">無尾構型 (tailless) 略過雙尾撐計算（質量／阻力／扭轉皆為 0，不覆寫 boom_layout）</span>
+              </div>
+              <div class="field" data-search="v_tail dihedral 上反角 tail">
+                <label for="inVTailDihedral"><span data-i18n="lblVTailDihedral">V尾上反角</span><span class="field-unit">deg</span></label>
+                <input id="inVTailDihedral" type="number" step="1" min="1" max="84" data-bind="tail.v_tail_dihedral_deg" />
+              </div>
+              <div class="field" data-search="winglet area 翼梢小翼 tail">
+                <label for="inWingletArea"><span data-i18n="lblWingletArea">小翼面積</span><span class="field-unit">m²</span></label>
+                <input id="inWingletArea" type="number" step="0.005" min="0" data-bind="tail.winglet_area_m2" />
+              </div>
+              <div class="field" data-search="y_boom twin_boom 尾撐 展向間距 structure">
+                <label for="inYBoom"><span data-i18n="lblYBoom">雙尾撐間距 y_boom</span><span class="field-unit">m</span></label>
+                <input id="inYBoom" type="number" step="0.02" min="0.01" placeholder="auto (0.25·b)" data-bind="structure.y_boom_m" data-nullable="true" />
+              </div>
+              <div class="field" data-search="skin_mode skin 蒙皮 模式 cardboard composite_or_rigid">
+                <label for="inSkinMode"><span data-i18n="lblSkinMode">蒙皮模式</span></label>
+                <select id="inSkinMode" data-bind="structure.skin_mode" aria-label="Skin Mode">
+                  <option value="corrugated_cardboard">corrugated_cardboard</option>
+                  <option value="composite_or_rigid">composite_or_rigid</option>
+                </select>
+              </div>
+              <div class="field span-2" data-search="rigid_skin preset 剛性蒙皮 複合材料 預設 gfrp cfrp balsa">
+                <label for="rigidSkinPresetSelect"><span data-i18n="lblRigidSkinPreset">剛性/複材蒙皮預設庫</span></label>
+                <select id="rigidSkinPresetSelect" aria-label="Rigid Skin Preset"></select>
+              </div>
+              <div id="rigidSkinPresetDiff" class="preset-diff span-2" hidden>
+                <div class="preset-diff-title" data-i18n="presetDiffTitle">套用前變更預覽（Before → After）</div>
+                <div id="rigidSkinPresetDiffBody" class="table-wrap"></div>
+                <div class="preset-diff-actions">
+                  <button id="cancelRigidSkinPresetBtn" type="button" class="ghost" data-i18n="btnCancel">取消</button>
+                  <button id="applyRigidSkinPresetBtn" type="button" class="primary" data-i18n="btnConfirmApply">確認套用</button>
+                </div>
+              </div>
               <div class="field" data-search="spar od 大樑 外徑 structure mm">
                 <label for="inSparOdMm"><span data-i18n="lblSparOd">大樑外徑 OD</span><span class="field-unit">mm</span></label>
                 <input id="inSparOdMm" type="number" step="1" min="4" data-bind="structure.spar_od_m" data-scale="1000" />
@@ -281,7 +335,7 @@
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <path d="M2.5 4h11M2.5 8h7M2.5 12h9" /><circle cx="12.5" cy="8" r="1.5" />
             </svg>
-            <span data-i18n="btnFullSpec">完整 12 子系統與 BOM 編輯器</span>
+            <span data-i18n="btnFullSpec">完整 13 子系統與 BOM 編輯器</span>
           </button>
 
           <div id="yamlDropzone" class="yaml-drop" tabindex="0">
@@ -591,7 +645,7 @@
     <div class="modal-dialog">
       <div class="modal-header">
         <div>
-          <h2 id="fullSpecModalTitle" data-i18n="modalTitle">完整 12 子系統與 BOM 視覺化編輯器（零原始 JSON）</h2>
+          <h2 id="fullSpecModalTitle" data-i18n="modalTitle">完整 13 子系統與 BOM 視覺化編輯器（零原始 JSON）</h2>
           <div class="panel-sub" data-i18n="modalSub">友善工程單位顯示，送出求解與下載 YAML 時換算為精確 SI float64</div>
         </div>
         <button id="closeFullSpecBtn" type="button" class="icon-btn" aria-label="Close Editor">

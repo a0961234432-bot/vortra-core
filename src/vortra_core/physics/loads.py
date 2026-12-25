@@ -18,7 +18,7 @@ from vortra_core.physics.atmosphere import (
     require_positive,
 )
 from vortra_core.rag.registry import check_equation_bounds
-from vortra_core.schema.aircraft import AircraftSpec, FidelityLevel
+from vortra_core.schema.aircraft import AircraftSpec, FidelityLevel, TailType
 
 RHO_SL_ISA: float = 1.225
 
@@ -66,6 +66,7 @@ def compute_schrenk_loads(
     skin_thickness_m: float = 2.85e-3,
     skin_d66_nm: float = 0.6022,
     dbox_area_factor: float = 0.065,
+    g_skin_eff_override: float | None = None,
     n_int: int = 40,
 ) -> dict[str, Any]:
     """Compute Schrenk discrete spanwise V(y), M(y), tip deflection, and wing twist.
@@ -133,7 +134,10 @@ def compute_schrenk_loads(
     t_ecc_dist = l_y * (x_spar_xc - 0.25) * c_y
     t_total = _cumtrapz_inward(t_aero_dist + t_ecc_dist, y)
 
-    g_skin_eff = 12.0 * d66 / (h_sk**3)
+    if g_skin_eff_override is not None:
+        g_skin_eff = float(require_positive(g_skin_eff_override, "g_skin_eff_override"))
+    else:
+        g_skin_eff = 12.0 * d66 / (h_sk**3)
     a_m_y = dbox_area_factor * (c_y**2)
     j_dbox_y = 4.0 * (a_m_y**2) * h_sk / (2.2 * c_y)
     twist_rate = t_total / (g_skin_eff * j_dbox_y)
@@ -182,6 +186,7 @@ def compute_astm_gust_vn(
     sf_ult: float | np.ndarray,
     u_de_vc_ms: float | np.ndarray = 15.24,
     u_de_vd_ms: float | np.ndarray = 7.62,
+    tail_type: TailType = "conventional",
 ) -> dict[str, Any]:
     """ASTM F3116-24 §4.6.3 gust V-n, §4.18.4 H-tail gust, and §4.21.3 V-tail gust."""
     scalar = (
@@ -195,12 +200,20 @@ def compute_astm_gust_vn(
     sw = require_positive(s_w_m2, "s_w_m2")
     mac = require_positive(mac_m, "mac_m")
     claw = require_positive(cl_alpha_w, "cl_alpha_w")
-    clah = require_positive(cl_alpha_h, "cl_alpha_h")
-    clav = require_positive(cl_alpha_v, "cl_alpha_v")
-    sh = require_positive(s_h_m2, "s_h_m2")
-    sv = require_positive(s_v_m2, "s_v_m2")
-    arv = require_positive(ar_v, "ar_v")
-    lv = require_positive(l_v_m, "l_v_m")
+    if tail_type == "tailless":
+        clah = require_nonneg(cl_alpha_h, "cl_alpha_h")
+        clav = require_nonneg(cl_alpha_v, "cl_alpha_v")
+        sh = require_nonneg(s_h_m2, "s_h_m2")
+        sv = require_nonneg(s_v_m2, "s_v_m2")
+        arv = require_positive(ar_v, "ar_v")
+        lv = require_nonneg(l_v_m, "l_v_m")
+    else:
+        clah = require_positive(cl_alpha_h, "cl_alpha_h")
+        clav = require_positive(cl_alpha_v, "cl_alpha_v")
+        sh = require_positive(s_h_m2, "s_h_m2")
+        sv = require_positive(s_v_m2, "s_v_m2")
+        arv = require_positive(ar_v, "ar_v")
+        lv = require_positive(l_v_m, "l_v_m")
     deps = as_float64(d_eps_d_alpha, "d_eps_d_alpha")
     kz = require_positive(k_z_m, "k_z_m")
     rho = require_positive(rho_kg_m3, "rho_kg_m3")
@@ -234,14 +247,20 @@ def compute_astm_gust_vn(
     n_des_ult_pos = n_des_lim_pos * sfu
     n_des_ult_neg = n_des_lim_neg * sfu
 
-    # §4.18.4 Horizontal tail gust increment
-    delta_l_ht = 0.5 * RHO_SL_ISA * k_g * u_vc * vc_eas * clah * sh * (1.0 - deps)
+    if tail_type == "tailless":
+        delta_l_ht = np.zeros_like(n_gust_vc_pos, dtype=np.float64)
+        l_vt = np.zeros_like(n_gust_vc_pos, dtype=np.float64)
+        tail_gust_status = "N/A (tailless)"
+    else:
+        # §4.18.4 Horizontal tail gust increment
+        delta_l_ht = 0.5 * RHO_SL_ISA * k_g * u_vc * vc_eas * clah * sh * (1.0 - deps)
 
-    # §4.21.3 Vertical tail gust load
-    c_v_bar = np.sqrt(sv / arv)
-    mu_gt = (2.0 * w_n / (rho * c_v_bar * G0_MS2 * clav * sv)) * ((kz / lv) ** 2)
-    k_gt = 0.88 * mu_gt / (5.3 + mu_gt)
-    l_vt = 0.5 * RHO_SL_ISA * k_gt * u_vc * vc_eas * clav * sv
+        # §4.21.3 Vertical tail gust load
+        c_v_bar = np.sqrt(sv / arv)
+        mu_gt = (2.0 * w_n / (rho * c_v_bar * G0_MS2 * clav * sv)) * ((kz / lv) ** 2)
+        k_gt = 0.88 * mu_gt / (5.3 + mu_gt)
+        l_vt = 0.5 * RHO_SL_ISA * k_gt * u_vc * vc_eas * clav * sv
+        tail_gust_status = "active"
 
     warnings = check_equation_bounds("L1_LOADS_ASTM_GUST_VN", {"V_cruise_eas": vc_eas}, subsystem="structures")
 
@@ -309,6 +328,7 @@ def compute_astm_gust_vn(
         "n_design_ult_neg": maybe_scalar(n_des_ult_neg, scalar),
         "delta_l_ht_n": maybe_scalar(delta_l_ht, scalar),
         "l_vt_n": maybe_scalar(l_vt, scalar),
+        "tail_gust_status": tail_gust_status,
         "vn_points": vn_points,
         "warnings": warnings,
     }
@@ -352,6 +372,7 @@ def compute_loads(
         sf_ult=spec.structure.sf_ult,
         u_de_vc_ms=spec.structure.gust_u_de_vc_ms,
         u_de_vd_ms=spec.structure.gust_u_de_vd_ms,
+        tail_type=spec.tail.tail_type,
     )
 
     n_ult_use = (
@@ -363,6 +384,15 @@ def compute_loads(
     r_o = 0.5 * spec.structure.spar_od_m
     r_i = r_o - spec.structure.spar_thickness_m
     i_spar = (math.pi / 4.0) * (r_o**4 - r_i**4)
+
+    if spec.structure.skin_mode == "composite_or_rigid":
+        skin_t = spec.rigid_skin.t_skin_m
+        dbox_f = spec.rigid_skin.dbox_area_factor
+        g_skin_ovr: float | None = spec.rigid_skin.E_skin_pa / (2.0 * (1.0 + spec.rigid_skin.nu_skin))
+    else:
+        skin_t = spec.cardboard.thickness_m
+        dbox_f = spec.cardboard.dbox_area_factor
+        g_skin_ovr = None
 
     schrenk = compute_schrenk_loads(
         span_m=spec.wing.span_m,
@@ -380,9 +410,10 @@ def compute_loads(
         sf_ult=spec.structure.sf_ult,
         e_spar_pa=spec.structure.spar_e_pa,
         i_spar_m4=i_spar,
-        skin_thickness_m=spec.cardboard.thickness_m,
+        skin_thickness_m=skin_t,
         skin_d66_nm=spec.cardboard.d66_nm,
-        dbox_area_factor=spec.cardboard.dbox_area_factor,
+        dbox_area_factor=dbox_f,
+        g_skin_eff_override=g_skin_ovr,
         n_int=40,
     )
 

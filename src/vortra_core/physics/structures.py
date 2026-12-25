@@ -20,7 +20,14 @@ from vortra_core.physics.atmosphere import (
 )
 from vortra_core.physics.geometry import compute_tube_section
 from vortra_core.rag.registry import check_equation_bounds, load_mrowczynski_2024
-from vortra_core.schema.aircraft import AircraftSpec, FidelityLevel, FluteType
+from vortra_core.schema.aircraft import (
+    AircraftSpec,
+    BoomLayout,
+    FidelityLevel,
+    FluteType,
+    SkinMode,
+    TailType,
+)
 
 
 @lru_cache(maxsize=48)
@@ -392,17 +399,30 @@ def compute_structures_batch(
     v_root_ult_override: float | np.ndarray | None = None,
     delta_l_ht_gust_n: float | np.ndarray = 0.0,
     l_vt_gust_n: float | np.ndarray = 0.0,
+    tail_type: TailType = "conventional",
+    boom_layout: BoomLayout = "single_boom",
+    y_boom_m: float | np.ndarray | None = None,
+    skin_mode: SkinMode = "corrugated_cardboard",
+    rigid_t_skin_m: float | np.ndarray = 0.0005,
+    rigid_tau_allow_pa: float | np.ndarray = 35.0e6,
+    rigid_e_skin_pa: float | np.ndarray = 14.0e9,
+    rigid_nu_skin: float | np.ndarray = 0.25,
+    rigid_dbox_area_factor: float | np.ndarray = 0.065,
     fidelity_structures: FidelityLevel = "L1",
     fidelity_cardboard: FidelityLevel = "L1",
     fidelity_joints: FidelityLevel = "L1",
 ) -> dict[str, Any]:
-    """Vectorized structures, corrugated cardboard, and bolted/printed joint solver."""
+    """Vectorized structures, skin buckling/shear, and bolted/printed joint solver."""
     scalar = (
         is_scalar_value(w_act_kg)
+        and is_scalar_value(span_m)
         and is_scalar_value(rho_kg_m3)
         and is_scalar_value(temperature_c)
         and is_scalar_value(relative_humidity_pct)
         and is_scalar_value(cardboard_d11_nm)
+        and is_scalar_value(rigid_t_skin_m)
+        and is_scalar_value(rigid_tau_allow_pa)
+        and (y_boom_m is None or is_scalar_value(y_boom_m))
     )
 
     w_act = require_positive(w_act_kg, "w_act_kg")
@@ -413,9 +433,14 @@ def compute_structures_batch(
     cr = require_positive(c_r_m, "c_r_m")
     mac = require_positive(mac_m, "mac_m")
     sw = require_positive(s_w_m2, "s_w_m2")
-    sh = require_positive(s_h_m2, "s_h_m2")
-    sv = require_positive(s_v_m2, "s_v_m2")
-    lh = require_positive(l_h_m, "l_h_m")
+    if tail_type == "tailless":
+        sh = require_nonneg(s_h_m2, "s_h_m2")
+        sv = require_nonneg(s_v_m2, "s_v_m2")
+        lh = as_float64(l_h_m, "l_h_m")
+    else:
+        sh = require_positive(s_h_m2, "s_h_m2")
+        sv = require_positive(s_v_m2, "s_v_m2")
+        lh = require_positive(l_h_m, "l_h_m")
     yb = require_nonneg(y_batt_m, "y_batt_m")
     b_rib = require_positive(rib_spacing_m, "rib_spacing_m")
     v_cr = require_positive(v_cruise_ms, "v_cruise_ms")
@@ -481,76 +506,147 @@ def compute_structures_batch(
     sf_buck = sigma_buck_crit / sigma_spar_pa
 
     # Tail boom
-    boom_sec = compute_tube_section(boom_od_m, boom_thickness_m)
-    i_boom = as_float64(boom_sec["i_xx"], "i_boom")
-    j_boom = as_float64(boom_sec["j_polar"], "j_boom")
-    r_o_boom = as_float64(boom_sec["r_o"], "r_o_boom")
-    l_boom = require_positive(boom_length_m, "boom_length_m")
-    g_boom = require_positive(boom_g_pa, "boom_g_pa")
-    sig_boom_allow = require_positive(boom_sig_pa, "boom_sig_pa")
-    tau_boom_allow = require_positive(boom_tau_pa, "boom_tau_pa")
-
-    m_h_man = q_dive * sh * 0.45 * lh * 0.8
-    m_v_man = q_dive * sv * 0.5 * lh * 0.8
-    if fidelity_structures != "L0":
-        m_h_use = np.maximum(m_h_man, as_float64(delta_l_ht_gust_n, "delta_l_ht_gust_n") * lh * 0.8)
-        m_v_use = np.maximum(m_v_man, as_float64(l_vt_gust_n, "l_vt_gust_n") * lh * 0.8)
-    else:
-        m_h_use = m_h_man
-        m_v_use = m_v_man
-
-    m_boom_ult = np.sqrt(m_h_use**2 + m_v_use**2) * sfu
-    t_boom_ult = q_dive * sv * 0.5 * 0.18 * sfu
-    if fidelity_structures != "L0":
-        t_boom_ult = np.maximum(t_boom_ult, as_float64(l_vt_gust_n, "l_vt_gust_n") * 0.18 * sfu)
-
-    theta_boom_deg = np.rad2deg((t_boom_ult / sfu) * l_boom / (g_boom * j_boom))
-    sigma_boom_pa = m_boom_ult * r_o_boom / i_boom
-    tau_boom_pa = t_boom_ult * r_o_boom / j_boom
-    sf_boom = 1.0 / np.sqrt((sigma_boom_pa / sig_boom_allow) ** 2 + (tau_boom_pa / tau_boom_allow) ** 2)
-
-    # Corrugated cardboard skin
     warnings: list[Any] = []
-    q_ult = t_root_ult / (2.0 * (dbox_area_factor * (cr**2)))
-    garb = garbowski_panel_buckling(
-        a_m=cr,
-        b_m=b_rib,
-        d11_nm=cardboard_d11_nm,
-        d22_nm=cardboard_d22_nm,
-        d12_nm=cardboard_d12_nm,
-        d66_nm=cardboard_d66_nm,
-        a44_n_per_m=cardboard_a44_n_per_m,
-        a55_n_per_m=cardboard_a55_n_per_m,
-        ect_n_per_m=cardboard_ect_n_per_m,
-        seydel_c_s=seydel_c_s,
-        flute=None if fidelity_cardboard == "L0" else flute,
-        temperature_c=None if fidelity_cardboard == "L0" else t_c,
-        relative_humidity_pct=None if fidelity_cardboard == "L0" else rh_pct,
-        coating_factor=1.0 if fidelity_cardboard == "L0" else cardboard_coating_factor,
-    )
-    n_xy_cr_dry = as_float64(garb["n_xy_cr_dry_n_per_m"], "n_xy_cr_dry")
-    p_cr_garb = as_float64(garb["p_cr_n_per_m"], "p_cr_garbowski")
-    p_f_mckee = as_float64(garb["p_f_n_per_m"], "p_f_mckee")
-    warnings.extend(garb["warnings"])
-
-    if fidelity_cardboard == "L0":
-        k_hum80 = as_float64(cardboard_k_hum80_l0, "k_hum80_l0")
-        k_hum90 = as_float64(cardboard_k_hum90_l0, "k_hum90_l0")
-        k_hum_env = np.interp(rh_pct, [50.0, 80.0, 90.0], [1.0, float(k_hum80), float(k_hum90)])
+    if tail_type == "tailless":
+        boom_zero = np.zeros_like(sigma_spar_pa + 0.0 * q_dive, dtype=np.float64)
+        m_boom_ult = boom_zero
+        t_boom_ult = boom_zero
+        theta_boom_deg = boom_zero
+        sf_boom = boom_zero
     else:
-        coat = require_positive(cardboard_coating_factor, "cardboard.coating_factor")
-        kh80_res = _seydel_knockdown(flute, t_c, 80.0)
-        kh90_res = _seydel_knockdown(flute, t_c, 90.0)
-        khenv_res = _seydel_knockdown(flute, t_c, rh_pct)
-        k_hum80 = as_float64(kh80_res["factor"], "k_hum80") * coat
-        k_hum90 = as_float64(kh90_res["factor"], "k_hum90") * coat
-        k_hum_env = as_float64(khenv_res["factor"], "k_hum_env") * coat
-        warnings.extend(kh80_res["warnings"])
-        warnings.extend(kh90_res["warnings"])
+        boom_sec = compute_tube_section(boom_od_m, boom_thickness_m)
+        i_boom = as_float64(boom_sec["i_xx"], "i_boom")
+        j_boom = as_float64(boom_sec["j_polar"], "j_boom")
+        r_o_boom = as_float64(boom_sec["r_o"], "r_o_boom")
+        l_boom = require_positive(boom_length_m, "boom_length_m")
+        g_boom = require_positive(boom_g_pa, "boom_g_pa")
+        sig_boom_allow = require_positive(boom_sig_pa, "boom_sig_pa")
+        tau_boom_allow = require_positive(boom_tau_pa, "boom_tau_pa")
 
-    sf_skin_80 = (n_xy_cr_dry * k_hum80) / q_ult
-    sf_skin_90 = (n_xy_cr_dry * k_hum90) / q_ult
-    sf_skin_env = (n_xy_cr_dry * k_hum_env) / q_ult
+        m_h_man = q_dive * sh * 0.45 * lh * 0.8
+        m_v_man = q_dive * sv * 0.5 * lh * 0.8
+        if fidelity_structures != "L0":
+            m_h_use = np.maximum(m_h_man, as_float64(delta_l_ht_gust_n, "delta_l_ht_gust_n") * lh * 0.8)
+            m_v_use = np.maximum(m_v_man, as_float64(l_vt_gust_n, "l_vt_gust_n") * lh * 0.8)
+        else:
+            m_h_use = m_h_man
+            m_v_use = m_v_man
+
+        m_total_ult = np.sqrt(m_h_use**2 + m_v_use**2) * sfu
+        t_tail_ult = q_dive * sv * 0.5 * 0.18 * sfu
+        if fidelity_structures != "L0":
+            t_tail_ult = np.maximum(t_tail_ult, as_float64(l_vt_gust_n, "l_vt_gust_n") * 0.18 * sfu)
+
+        if boom_layout == "twin_boom":
+            y_boom = 0.25 * b if y_boom_m is None else as_float64(y_boom_m, "y_boom_m")
+            if bool(np.any((y_boom <= 0.0) | (y_boom >= 0.5 * b))):
+                raise PhysicsValidationError(
+                    "y_boom_m must satisfy 0 < y_boom_m < 0.5 * span_m for twin_boom layout"
+                )
+            if fidelity_structures != "L0":
+                warnings.extend(
+                    check_equation_bounds(
+                        "L1_TWIN_BOOM_LOADS",
+                        {"y_boom_ratio": y_boom / b},
+                        subsystem="structures",
+                    )
+                )
+            m_boom_ult = 0.60 * m_total_ult + (t_tail_ult / (2.0 * y_boom)) * l_boom
+            t_boom_ult = 0.60 * 0.5 * t_tail_ult
+        else:
+            m_boom_ult = m_total_ult
+            t_boom_ult = t_tail_ult
+
+        theta_boom_deg = np.rad2deg((t_boom_ult / sfu) * l_boom / (g_boom * j_boom))
+        sigma_boom_pa = m_boom_ult * r_o_boom / i_boom
+        tau_boom_pa = t_boom_ult * r_o_boom / j_boom
+        sf_boom = 1.0 / np.sqrt((sigma_boom_pa / sig_boom_allow) ** 2 + (tau_boom_pa / tau_boom_allow) ** 2)
+
+    # Wing skin: composite/rigid vs corrugated cardboard (checked before L0 cardboard branch)
+    sf_skin_rigid_out: float | np.ndarray | None
+    if skin_mode == "composite_or_rigid":
+        t_skin = require_positive(rigid_t_skin_m, "rigid_t_skin_m")
+        tau_allow = require_positive(rigid_tau_allow_pa, "rigid_tau_allow_pa")
+        e_skin = require_positive(rigid_e_skin_pa, "rigid_e_skin_pa")
+        nu_skin = require_nonneg(rigid_nu_skin, "rigid_nu_skin")
+        if bool(np.any(nu_skin >= 0.5)):
+            raise PhysicsValidationError("rigid_nu_skin must be < 0.5")
+        dbox_rigid = require_positive(rigid_dbox_area_factor, "rigid_dbox_area_factor")
+
+        a_cell = dbox_rigid * (cr**2)
+        q_ult = t_root_ult / (2.0 * a_cell)
+        tau_skin = q_ult / t_skin
+        sf_mat = tau_allow / tau_skin
+        tau_cr = (
+            5.34
+            * (math.pi**2)
+            * e_skin
+            / (12.0 * (1.0 - nu_skin**2))
+            * ((t_skin / b_rib) ** 2)
+        )
+        sf_skin_rigid_arr = np.minimum(sf_mat, tau_cr / tau_skin)
+
+        k_hum80 = np.ones_like(sf_skin_rigid_arr, dtype=np.float64)
+        k_hum90 = np.ones_like(sf_skin_rigid_arr, dtype=np.float64)
+        k_hum_env = np.ones_like(sf_skin_rigid_arr, dtype=np.float64)
+        sf_skin_80 = sf_skin_rigid_arr
+        sf_skin_90 = sf_skin_rigid_arr
+        sf_skin_env = sf_skin_rigid_arr
+        n_xy_cr_dry = np.broadcast_to(tau_cr * t_skin, sf_skin_rigid_arr.shape)
+        p_cr_garb = np.zeros_like(sf_skin_rigid_arr, dtype=np.float64)
+        p_f_mckee = np.zeros_like(sf_skin_rigid_arr, dtype=np.float64)
+
+        if fidelity_cardboard != "L0":
+            warnings.extend(
+                check_equation_bounds(
+                    "L1_RIGID_SKIN_SHEAR",
+                    {"t_skin_m": t_skin},
+                    subsystem="structures",
+                )
+            )
+        sf_skin_rigid_out = maybe_scalar(sf_skin_rigid_arr, scalar)
+    else:
+        q_ult = t_root_ult / (2.0 * (dbox_area_factor * (cr**2)))
+        garb = garbowski_panel_buckling(
+            a_m=cr,
+            b_m=b_rib,
+            d11_nm=cardboard_d11_nm,
+            d22_nm=cardboard_d22_nm,
+            d12_nm=cardboard_d12_nm,
+            d66_nm=cardboard_d66_nm,
+            a44_n_per_m=cardboard_a44_n_per_m,
+            a55_n_per_m=cardboard_a55_n_per_m,
+            ect_n_per_m=cardboard_ect_n_per_m,
+            seydel_c_s=seydel_c_s,
+            flute=None if fidelity_cardboard == "L0" else flute,
+            temperature_c=None if fidelity_cardboard == "L0" else t_c,
+            relative_humidity_pct=None if fidelity_cardboard == "L0" else rh_pct,
+            coating_factor=1.0 if fidelity_cardboard == "L0" else cardboard_coating_factor,
+        )
+        n_xy_cr_dry = as_float64(garb["n_xy_cr_dry_n_per_m"], "n_xy_cr_dry")
+        p_cr_garb = as_float64(garb["p_cr_n_per_m"], "p_cr_garbowski")
+        p_f_mckee = as_float64(garb["p_f_n_per_m"], "p_f_mckee")
+        warnings.extend(garb["warnings"])
+
+        if fidelity_cardboard == "L0":
+            k_hum80 = as_float64(cardboard_k_hum80_l0, "k_hum80_l0")
+            k_hum90 = as_float64(cardboard_k_hum90_l0, "k_hum90_l0")
+            k_hum_env = np.interp(rh_pct, [50.0, 80.0, 90.0], [1.0, float(k_hum80), float(k_hum90)])
+        else:
+            coat = require_positive(cardboard_coating_factor, "cardboard.coating_factor")
+            kh80_res = _seydel_knockdown(flute, t_c, 80.0)
+            kh90_res = _seydel_knockdown(flute, t_c, 90.0)
+            khenv_res = _seydel_knockdown(flute, t_c, rh_pct)
+            k_hum80 = as_float64(kh80_res["factor"], "k_hum80") * coat
+            k_hum90 = as_float64(kh90_res["factor"], "k_hum90") * coat
+            k_hum_env = as_float64(khenv_res["factor"], "k_hum_env") * coat
+            warnings.extend(kh80_res["warnings"])
+            warnings.extend(kh90_res["warnings"])
+
+        sf_skin_80 = (n_xy_cr_dry * k_hum80) / q_ult
+        sf_skin_90 = (n_xy_cr_dry * k_hum90) / q_ult
+        sf_skin_env = (n_xy_cr_dry * k_hum_env) / q_ult
+        sf_skin_rigid_out = None
 
     # Bolted & CF-PETG printed joints
     f_root_joint_ult = 0.5 * w_act * G0_MS2 * n_ult
@@ -607,6 +703,7 @@ def compute_structures_batch(
         "sf_skin_90": maybe_scalar(sf_skin_90, scalar),
         "sf_skin_env": maybe_scalar(sf_skin_env, scalar),
         "sf_skin_ambient": maybe_scalar(sf_skin_env, scalar),
+        "sf_skin_rigid": sf_skin_rigid_out,
         "sf_bear": maybe_scalar(sf_bear, scalar),
         "sf_shear_out": maybe_scalar(sf_shear_out, scalar),
         "sf_net_tension": maybe_scalar(sf_net_tension, scalar),
@@ -700,6 +797,15 @@ def compute_structures(
         v_root_ult_override=None if fidelity_structures == "L0" else sch["v_root_ult_n"],
         delta_l_ht_gust_n=loads["delta_l_ht_n"],
         l_vt_gust_n=loads["l_vt_n"],
+        tail_type=spec.tail.tail_type,
+        boom_layout=spec.structure.boom_layout,
+        y_boom_m=spec.structure.y_boom_m,
+        skin_mode=spec.structure.skin_mode,
+        rigid_t_skin_m=spec.rigid_skin.t_skin_m,
+        rigid_tau_allow_pa=spec.rigid_skin.tau_allow_pa,
+        rigid_e_skin_pa=spec.rigid_skin.E_skin_pa,
+        rigid_nu_skin=spec.rigid_skin.nu_skin,
+        rigid_dbox_area_factor=spec.rigid_skin.dbox_area_factor,
         fidelity_structures=fidelity_structures,
         fidelity_cardboard=fidelity_cardboard,
         fidelity_joints=fidelity_joints,

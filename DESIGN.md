@@ -128,9 +128,9 @@
 ### 4.3 可收合左側參數欄（`320px` 桌面 / `<=1024px` 滑出抽屜）
 - **參數即時搜尋框**：輸入關鍵字即時篩選左側欄位並自動展開符合的子系統手風琴。
 - **置頂常用調參（Quick Tune）**：`inName`（構型名稱）、翼展 `inSpan (m)`、展弦比 `inAr`、尖削比 `inTaper`、後掠角 `inSweep (deg)`、巡航速度 `inVcr (m/s)`、酬載 `inPayload (kg)`、溫度 `inTemp (°C)`、濕度 `inRh (%)`、電池容量 `inCapAh (Ah)`、大樑外徑 `inSparOdMm (mm)`。
-- **折疊子系統手風琴**：任務與環境、機翼與翼型、機身與尾翼、推進與電池、結構與接頭（含友善單位即時換算提示）。
+- **折疊子系統手風琴**：任務與環境、機翼與翼型、機身與尾翼、推進與電池（含多馬達 `n_motors` 與單顆靜推力）、結構與接頭（含 `tail_type` / `boom_layout` / nullable `y_boom_m` / `skin_mode`、`RIGID_SKIN_PRESETS` Before→After 確認套用，以及 `tailless + twin_boom` 顯式 `N/A` 提示徽章，絕不靜默改寫 `boom_layout`）。
 - **雙層組態與 YAML 操作底欄**：
-  - 主按鈕：「**開啟完整 12 子系統與 BOM 編輯器**」（開啟視覺化 Modal/Sheet，**零原始 JSON**）。
+  - 主按鈕：「**開啟完整 13 子系統與 BOM 編輯器**」（開啟視覺化 Modal/Sheet，**零原始 JSON**）。
   - `.yaml` 拖放匯入區（Dropzone / 選檔）＋ `.yaml` 下載匯出鈕（序列化回精確 SI `float64`）。
 
 ### 4.4 三大核心模式（Main Stage）
@@ -145,22 +145,23 @@
 
 ## 5. Zero-JSON Dual-Layer Configuration & Unit Conversion Spec
 
-### 5.1 完整 12 子系統分頁（Full Spec Visual Editor Modal）
-全案取消原始 JSON 文字框；所有 `AircraftSpec` 欄位依下列 12 個子系統＋`BOM` 清單完整視覺化呈現：
+### 5.1 完整 13 子系統分頁（Full Spec Visual Editor Modal）
+全案取消原始 JSON 文字框；所有 `AircraftSpec` 欄位依下列 13 個子系統＋`BOM` 清單完整視覺化呈現（含 `select` 下拉、`int` 整數與 `nullable` 欄位）：
 
 1. `mission`（任務與環境）
 2. `wing`（主翼幾何與肋距）
 3. `airfoil`（翼型氣動參數）
 4. `flap`（襟翼增升設定）
 5. `fuselage`（機身外形與阻力）
-6. `tail`（尾翼容積比與尾臂）
+6. `tail`（尾翼構型 `tail_type`、V 尾上反角、小翼面積、容積比與尾臂）
 7. `gear`（起落架與摩擦係數）
-8. `propulsion`（螺旋槳與動力系統）
+8. `propulsion`（馬達數 `n_motors`、螺旋槳與動力系統）
 9. `battery`（電池容量、內阻與 Peukert）
-10. `structure`（大樑、尾管與載荷因數）
+10. `structure`（尾管配置 `boom_layout`、nullable `y_boom_m`、蒙皮模式 `skin_mode`、大樑與載荷因數；`tailless + twin_boom` 顯示顯式 `N/A` 提示徽章）
 11. `cardboard`（瓦楞蒙皮與濕熱係數）
-12. `joints`（螺栓與列印接頭）
-13. `bom`（可增刪編輯之 `bom_items` 表格：`item_id`, `category`, `name`, `est_mass_kg`, `measured_mass_kg`, `x_arm_m`, `provenance`，底部即時彙總總重與合成重心 CG）
+12. `rigid_skin`（剛性/複材蒙皮厚度、許用剪應力、彈性模數與 `RIGID_SKIN_PRESETS` Before→After 確認套用）
+13. `joints`（螺栓與列印接頭）
+14. `bom`（可增刪編輯之 `bom_items` 表格：`item_id`, `category`, `name`, `est_mass_kg`, `measured_mass_kg`, `x_arm_m`, `provenance`，底部即時彙總總重與合成重心 CG）
 
 ### 5.2 友善顯示單位 ↔ SI `float64` 轉換邊界
 - 前端顯示友善工程單位，送往 API 或匯出 `.yaml` 時一律轉為精確 IEEE 754 `float64` SI 單位，**嚴禁靜默夾限（Zero Silent Clamp）**：

@@ -81,6 +81,11 @@ def _extract_rule_bounds(chk: RedlineCheck) -> tuple[str, float | None, float | 
 
 
 def _build_default_gate3_entries(spec: AircraftSpec, bundle: SolveBundle) -> list[Gate3LogEntry]:
+    is_tailless = spec.tail.tail_type == "tailless"
+    is_rigid_skin = spec.structure.skin_mode == "composite_or_rigid"
+    sm_c1_lo, sm_c1_hi = (0.05, 0.12) if is_tailless else (0.08, 0.15)
+    sm_c3_lo, sm_c3_hi = (0.05, 0.15) if is_tailless else (0.08, 0.18)
+
     specs: list[tuple[str, str, str, float, str, str, bool]] = [
         (
             "G3-01",
@@ -124,8 +129,8 @@ def _build_default_gate3_entries(spec: AircraftSpec, bundle: SolveBundle) -> lis
             "sm_c1",
             bundle.stability.sm_c1,
             "MAC",
-            "[0.08, 0.15]",
-            0.08 <= bundle.stability.sm_c1 <= 0.15,
+            f"[{sm_c1_lo}, {sm_c1_hi}]",
+            sm_c1_lo <= bundle.stability.sm_c1 <= sm_c1_hi,
         ),
         (
             "G3-06",
@@ -133,8 +138,8 @@ def _build_default_gate3_entries(spec: AircraftSpec, bundle: SolveBundle) -> lis
             "sm_c3",
             bundle.stability.sm_c3,
             "MAC",
-            "[0.08, 0.18]",
-            0.08 <= bundle.stability.sm_c3 <= 0.18,
+            f"[{sm_c3_lo}, {sm_c3_hi}]",
+            sm_c3_lo <= bundle.stability.sm_c3 <= sm_c3_hi,
         ),
         (
             "G3-07",
@@ -172,33 +177,60 @@ def _build_default_gate3_entries(spec: AircraftSpec, bundle: SolveBundle) -> lis
             ">= 1.5",
             bundle.structures.sf_buck >= 1.5,
         ),
-        (
-            "G3-11",
-            "structures",
-            "theta_boom_deg",
-            bundle.structures.theta_boom_deg,
-            "deg",
-            "<= 2.0",
-            bundle.structures.theta_boom_deg <= 2.0,
-        ),
-        (
-            "G3-12",
-            "cardboard",
-            "sf_skin_80",
-            bundle.structures.sf_skin_80,
-            "-",
-            ">= 2.0",
-            bundle.structures.sf_skin_80 >= 2.0,
-        ),
-        (
-            "G3-13",
-            "cardboard",
-            "sf_skin_90",
-            bundle.structures.sf_skin_90,
-            "-",
-            ">= 2.0",
-            bundle.structures.sf_skin_90 >= 2.0,
-        ),
+    ]
+    if not is_tailless:
+        specs.append(
+            (
+                "G3-11",
+                "structures",
+                "theta_boom_deg",
+                bundle.structures.theta_boom_deg,
+                "deg",
+                "<= 2.0",
+                bundle.structures.theta_boom_deg <= 2.0,
+            )
+        )
+    if is_rigid_skin:
+        sf_rigid = (
+            bundle.structures.sf_skin_rigid
+            if bundle.structures.sf_skin_rigid is not None
+            else bundle.structures.sf_skin_80
+        )
+        specs.append(
+            (
+                "G3-12",
+                "structures",
+                "sf_skin_rigid",
+                sf_rigid,
+                "-",
+                ">= 2.0",
+                sf_rigid >= 2.0,
+            )
+        )
+    else:
+        specs.extend(
+            [
+                (
+                    "G3-12",
+                    "cardboard",
+                    "sf_skin_80",
+                    bundle.structures.sf_skin_80,
+                    "-",
+                    ">= 2.0",
+                    bundle.structures.sf_skin_80 >= 2.0,
+                ),
+                (
+                    "G3-13",
+                    "cardboard",
+                    "sf_skin_90",
+                    bundle.structures.sf_skin_90,
+                    "-",
+                    ">= 2.0",
+                    bundle.structures.sf_skin_90 >= 2.0,
+                ),
+            ]
+        )
+    specs.append(
         (
             "G3-14",
             "joints",
@@ -207,8 +239,8 @@ def _build_default_gate3_entries(spec: AircraftSpec, bundle: SolveBundle) -> lis
             "-",
             ">= 2.0",
             bundle.structures.sf_joints >= 2.0,
-        ),
-    ]
+        )
+    )
     out: list[Gate3LogEntry] = []
     for cid, sub, kpi, pred, unit, tol, ok in specs:
         status: Gate3Status = "GREEN" if ok else "YELLOW"
@@ -246,6 +278,17 @@ def _populate_kpi_sheet(wb: Workbook, spec: AircraftSpec, bundle: SolveBundle) -
     ws["F2"] = float(bundle.mass.oew_kg)
     ws["G2"] = "Taint (%)"
     ws["H2"] = float(bundle.taint_pct) if bundle.taint_pct is not None else 0.0
+    ws["A3"] = "Tail Type"
+    ws["B3"] = spec.tail.tail_type
+    ws["C3"] = "Boom Layout"
+    ws["D3"] = spec.structure.boom_layout
+    ws["E3"] = "Skin Mode"
+    ws["F3"] = spec.structure.skin_mode
+    ws["G3"] = "Motors"
+    ws["H3"] = int(spec.propulsion.n_motors)
+    if spec.propulsion.n_motors >= 2 and bundle.propulsion.oei_thrust_margin is not None:
+        ws["I3"] = "OEI Margin"
+        ws["J3"] = float(bundle.propulsion.oei_thrust_margin)
 
     headers = [
         "Tier",
@@ -287,7 +330,10 @@ def _populate_kpi_sheet(wb: Workbook, spec: AircraftSpec, bundle: SolveBundle) -
             )
             else "FAIL"
         )
-        if rule == "<=":
+        if chk.status == "N/A":
+            ws.cell(row=r, column=9, value="N/A")
+            ws.cell(row=r, column=10, value=0.0)
+        elif rule == "<=":
             ws.cell(row=r, column=9, value=f'=IF(D{r}<=H{r},"PASS","{fail_status}")')
             ws.cell(row=r, column=10, value=f"=H{r}-D{r}")
         elif rule == ">=":
@@ -313,10 +359,12 @@ def _populate_kpi_sheet(wb: Workbook, spec: AircraftSpec, bundle: SolveBundle) -
     for cell_ref in ("A4", "C4", "E4", "G4"):
         ws[cell_ref].font = _BOLD_FONT
 
-    # Key safety-factor comparison chart from structural rows
-    sf_symbols = {"SF_spar", "SF_buck", "SF_boom", "SF_skin,80", "SF_skin,90", "SF_joints"}
+    # Key safety-factor comparison chart from structural rows (excluding N/A rows)
+    sf_symbols = {"SF_spar", "SF_buck", "SF_boom", "SF_skin,80", "SF_skin,90", "SF_skin,rigid", "SF_joints"}
     sf_rows = [
-        start_row + i for i, chk in enumerate(checks) if chk.symbol in sf_symbols
+        start_row + i
+        for i, chk in enumerate(checks)
+        if chk.symbol in sf_symbols and chk.status != "N/A"
     ]
     if sf_rows:
         sf_first, sf_last = min(sf_rows), max(sf_rows)

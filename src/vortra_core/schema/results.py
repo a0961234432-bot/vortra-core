@@ -34,6 +34,7 @@ class GeometryResult(_OutBase):
     s_h_m2: float
     s_v_m2: float
     s_exp_ratio: float
+    s_vtail_tot_m2: float = 0.0
 
 
 class MassCGResult(_OutBase):
@@ -69,6 +70,7 @@ class AerodynamicsResult(_OutBase):
     cd0_t: float
     cd0_gear_misc: float
     cd0: float
+    cd0_boom: float = 0.0
     oswald_e: float
     cl_cruise: float
     cd_cruise: float
@@ -106,6 +108,8 @@ class PropulsionBatteryResult(_OutBase):
     s_g_grass_m: float
     roc_s0_ms: float
     voltage_collapse: bool = False
+    n_motors: int = 1
+    oei_thrust_margin: float | None = None
 
 
 class SchrenkResult(_OutBase):
@@ -142,6 +146,7 @@ class LoadsResult(_OutBase):
     l_vt_n: float
     vn_points: list[GustEnvelopePoint]
     schrenk: SchrenkResult
+    tail_gust_status: str = "active"
 
 
 class StructuresResult(_OutBase):
@@ -168,6 +173,7 @@ class StructuresResult(_OutBase):
     sf_skin_90: float
     sf_skin_env: float | None = None
     sf_skin_ambient: float | None = None
+    sf_skin_rigid: float | None = None
     sf_bear: float
     sf_shear_out: float
     sf_net_tension: float

@@ -87,5 +87,12 @@ def test_launch_workbench_bat_handles_trailing_backslash_data_dir(tmp_path: Path
         )
         env = dict(os.environ)
         env["VORTRA_DATA_DIR"] = trailing
-        proc = subprocess.run(["cmd.exe", "/c", str(probe_bat)], env=env, capture_output=True, text=True)
+        proc = subprocess.run(
+            ["cmd.exe", "/c", str(probe_bat)],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
         assert proc.returncode == 0, proc.stdout + proc.stderr

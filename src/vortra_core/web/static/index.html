@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" data-theme="dark" data-density="compact" data-mode="solve" data-lang="zh-TW">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -8,213 +8,546 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div>
-      <h1 data-i18n="appTitle">vortra-core 離線工程工作台</h1>
-      <div class="sub" data-i18n="appSub">多保真度固定翼無人機物理引擎與稽核套件（100% 本地 / 零外網）</div>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="sidebarToggleBtn" type="button" class="icon-btn" aria-label="Toggle Parameters Sidebar" title="收合/展開參數欄">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+          </svg>
+        </button>
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 10L8 3l6 7-6-2-6 2z" />
+            </svg>
+          </span>
+          <span class="brand-title">vortra-core</span>
+        </div>
+
+        <nav class="segmented" role="tablist" aria-label="Workbench Mode">
+          <button type="button" role="tab" class="active" data-mode-btn="solve" aria-selected="true" data-i18n="modeSolve">Solve 求解</button>
+          <button type="button" role="tab" data-mode-btn="explore" aria-selected="false" data-i18n="modeExplore">Explore 探索矩陣</button>
+          <button type="button" role="tab" data-mode-btn="audit" aria-selected="false" data-i18n="modeAudit">Audit 稽核實測</button>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <select id="configSelect" class="config-select" aria-label="Aircraft Config"></select>
+        <button id="loadSampleBtn" type="button" data-i18n="btnLoadSample">載入範例機</button>
+
+        <div class="popover-anchor">
+          <button id="exportMenuBtn" type="button" aria-haspopup="true" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 2.5v7.5M5 7l3 3 3-3M3 12.5h10" />
+            </svg>
+            <span data-i18n="btnExport">匯出</span>
+          </button>
+          <div id="exportPopover" class="popover-panel" role="menu">
+            <div class="popover-title" data-i18n="exportMenuTitle">離線稽核報告匯出（5 格式）</div>
+            <button id="exportXlsxBtn" type="button" role="menuitem" data-export-fmt="xlsx"><span>Excel 活頁簿</span><span class="mono">.xlsx</span></button>
+            <button id="exportHtmlBtn" type="button" role="menuitem" data-export-fmt="html"><span>單檔互動報告</span><span class="mono">.html</span></button>
+            <button id="exportTexBtn" type="button" role="menuitem" data-export-fmt="tex"><span>LaTeX 稽核手冊</span><span class="mono">.tex</span></button>
+            <button id="exportParamBtn" type="button" role="menuitem" data-export-fmt="param"><span>ArduPlane 參數</span><span class="mono">.param</span></button>
+            <button id="exportVspBtn" type="button" role="menuitem" data-export-fmt="vspscript"><span>OpenVSP 腳本</span><span class="mono">.vspscript</span></button>
+          </div>
+        </div>
+
+        <button id="themeToggleBtn" type="button" class="icon-btn" aria-label="Toggle Dark or Light Theme" title="切換深色/淺色">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.5 9.8A5.5 5.5 0 016.2 2.5a5.5 5.5 0 107.3 7.3z" />
+          </svg>
+        </button>
+        <button id="langToggleBtn" type="button">繁中 / EN</button>
+        <span id="healthBadge" class="badge warn">CONNECTING</span>
+      </div>
+    </header>
+
+    <div class="subbar">
+      <div class="subbar-left">
+        <span id="statusBanner" class="status-banner">初始化中...</span>
+        <span id="oobBadge" class="badge warn" hidden>EXTRAPOLATION_WARN</span>
+        <span id="dirtyBadge" class="badge info" hidden data-i18n="dirtyUnapplied">有未套用異動</span>
+        <span id="exportStatus" class="status-export mono"></span>
+      </div>
+      <div class="subbar-right">
+        <select id="inMode" class="mode-select" aria-label="Fidelity Mode">
+          <option value="L1" selected>L1 (Upgrade)</option>
+          <option value="L0">L0 (Legacy)</option>
+          <option value="" data-i18n="optPerSub">Per-Subsystem</option>
+        </select>
+        <div class="segmented" role="group" aria-label="Weight Caliber">
+          <button type="button" data-caliber-btn="limit">limit</button>
+          <button type="button" data-caliber-btn="bom">bom</button>
+          <button type="button" class="active" data-caliber-btn="both" data-i18n="caliberBoth">both 並列</button>
+        </div>
+        <div class="segmented" role="group" aria-label="Solve Trigger Mode">
+          <button type="button" class="active" id="autoSolveBtn" data-i18n="solveAuto">Auto 250ms</button>
+          <button type="button" id="manualSolveBtn" data-i18n="solveManual">Manual</button>
+        </div>
+        <button id="solveBtn" type="button" class="primary" data-i18n="btnSolve">執行求解</button>
+      </div>
     </div>
-    <div class="topbar-actions">
-      <button id="langToggleBtn" type="button" title="Toggle Language">繁中 / EN</button>
-      <span id="healthBadge" class="badge warn">連線中...</span>
-    </div>
-  </header>
 
-  <main class="container">
-    <section class="toolbar">
-      <select id="configSelect" aria-label="Aircraft Config"></select>
-      <button id="loadSampleBtn" type="button" data-i18n="btnLoadSample">載入範例機</button>
-      <button id="solveBtn" type="button" class="primary" data-i18n="btnSolve">執行求解</button>
-      <button id="mcRunBtn" type="button" class="primary" data-i18n="btnMc">執行 5,000 次蒙地卡羅</button>
-      <button id="sensBtn" type="button" data-i18n="btnSens">敏感度與診斷建議</button>
-      <button id="paretoBtn" type="button" data-i18n="btnPareto">執行 Pareto NSGA-II</button>
+    <div id="workspaceBody" class="workspace-body">
+      <aside class="sidebar" aria-label="Parameters Sidebar">
+        <div class="sidebar-head">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+            <strong style="font-size:12px;" data-i18n="sidebarTitle">參數快速編輯</strong>
+            <span class="badge info">SI float64</span>
+          </div>
+          <div class="search-wrap">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+              <circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" />
+            </svg>
+            <input id="paramSearch" type="search" placeholder="搜尋參數（例：翼展、RH、大樑）..." aria-label="Search Parameters" />
+          </div>
+        </div>
 
-      <span style="margin-left:auto; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
-        <span class="status-line" data-i18n="lblExport">匯出：</span>
-        <button id="exportXlsxBtn" type="button" data-export-fmt="xlsx">.xlsx</button>
-        <button id="exportHtmlBtn" type="button" data-export-fmt="html">.html</button>
-        <button id="exportTexBtn" type="button" data-export-fmt="tex">.tex</button>
-        <button id="exportParamBtn" type="button" data-export-fmt="param">.param</button>
-        <button id="exportVspBtn" type="button" data-export-fmt="vspscript">.vspscript</button>
-      </span>
-    </section>
+        <div class="sidebar-scroll" id="sidebarFields">
+          <div class="accordion" data-group="quick">
+            <button type="button" class="accordion-trigger">
+              <span data-i18n="grpQuick">常用調參 Quick Tune</span>
+              <svg class="chev" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6l4 4 4-4" /></svg>
+            </button>
+            <div class="accordion-body">
+              <div class="field span-2" data-search="name 構型 名稱 config">
+                <label for="inName"><span data-i18n="lblName">構型名稱</span></label>
+                <input id="inName" type="text" class="mono" data-bind="name" />
+              </div>
+              <div class="field" data-search="span 翼展 wing">
+                <label for="inSpan"><span data-i18n="lblSpan">翼展 Span</span><span class="field-unit">m</span></label>
+                <input id="inSpan" type="number" step="0.05" min="0.2" data-bind="wing.span_m" />
+              </div>
+              <div class="field" data-search="ar aspect 展弦比 wing">
+                <label for="inAr"><span data-i18n="lblAr">展弦比 AR</span><span class="field-unit">-</span></label>
+                <input id="inAr" type="number" step="0.2" min="1" data-bind="wing.aspect_ratio" />
+              </div>
+              <div class="field" data-search="taper 尖削比 wing">
+                <label for="inTaper"><span data-i18n="lblTaper">尖削比 Taper</span><span class="field-unit">-</span></label>
+                <input id="inTaper" type="number" step="0.05" min="0.1" max="1" data-bind="wing.taper_ratio" />
+              </div>
+              <div class="field" data-search="sweep 後掠角 wing">
+                <label for="inSweep"><span data-i18n="lblSweep">後掠角 Sweep</span><span class="field-unit">deg</span></label>
+                <input id="inSweep" type="number" step="1" data-bind="wing.sweep_qc_deg" />
+              </div>
+              <div class="field" data-search="v_cruise cruise 巡航速度 mission">
+                <label for="inVcr"><span data-i18n="lblVcr">巡航速度 V_cr</span><span class="field-unit">m/s</span></label>
+                <input id="inVcr" type="number" step="0.5" min="5" data-bind="mission.v_cruise_ms" />
+              </div>
+              <div class="field" data-search="payload 酬載 載重 mission">
+                <label for="inPayload"><span data-i18n="lblPayload">酬載 Payload</span><span class="field-unit">kg</span></label>
+                <input id="inPayload" type="number" step="0.1" min="0" data-bind="mission.payload_kg" />
+              </div>
+            </div>
+          </div>
 
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-      <span id="statusBanner" class="status-line">初始化中...</span>
-      <span id="exportStatus" class="status-line mono"></span>
-    </div>
+          <div class="accordion" data-group="env">
+            <button type="button" class="accordion-trigger">
+              <span data-i18n="grpEnv">任務與環境 Environment</span>
+              <svg class="chev" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6l4 4 4-4" /></svg>
+            </button>
+            <div class="accordion-body">
+              <div class="field" data-search="temp 溫度 env">
+                <label for="inTemp"><span data-i18n="lblTemp">溫度 Temp</span><span class="field-unit">°C</span></label>
+                <input id="inTemp" type="number" step="1" data-bind="mission.temperature_c" />
+              </div>
+              <div class="field" data-search="rh humidity 濕度 env">
+                <label for="inRh"><span data-i18n="lblRh">相對濕度 RH</span><span class="field-unit">%</span></label>
+                <input id="inRh" type="number" step="5" min="0" max="100" data-bind="mission.relative_humidity_pct" />
+              </div>
+              <div class="field" data-search="mtow limit 上限 weight">
+                <label for="inMtowLimit"><span data-i18n="lblMtowLimit">MTOW 上限</span><span class="field-unit">kg</span></label>
+                <input id="inMtowLimit" type="number" step="0.2" min="0.5" data-bind="mission.mtow_limit_kg" />
+              </div>
+              <div class="field" data-search="altitude 高度 env">
+                <label for="inAlt"><span data-i18n="lblAlt">飛行海拔</span><span class="field-unit">m</span></label>
+                <input id="inAlt" type="number" step="50" data-bind="mission.altitude_m" />
+              </div>
+            </div>
+          </div>
 
-    <div class="layout-split">
-      <aside>
-        <div class="panel">
-          <h2 data-i18n="hdrConfig">飛機組態參數</h2>
-          <div class="form-grid">
-            <div class="field" style="grid-column: span 2;">
-              <label for="inName" data-i18n="lblName">構型名稱 Config Name</label>
-              <input id="inName" type="text" class="mono" />
+          <div class="accordion" data-group="prop">
+            <button type="button" class="accordion-trigger">
+              <span data-i18n="grpProp">推進與電池 Powertrain</span>
+              <svg class="chev" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6l4 4 4-4" /></svg>
+            </button>
+            <div class="accordion-body">
+              <div class="field" data-search="battery cap capacity 電池 容量 ah">
+                <label for="inCapAh"><span data-i18n="lblCapAh">電池容量</span><span class="field-unit">Ah</span></label>
+                <input id="inCapAh" type="number" step="0.5" min="0.5" data-bind="battery.capacity_ah" />
+              </div>
+              <div class="field" data-search="dcir 內阻 battery">
+                <label for="inDcir"><span data-i18n="lblDcir">內阻 DCIR</span><span class="field-unit">mΩ</span></label>
+                <input id="inDcir" type="number" step="2" min="1" data-bind="battery.dcir_ohm" data-scale="1000" />
+              </div>
+              <div class="field" data-search="thrust 靜推力 propulsion">
+                <label for="inThrust"><span data-i18n="lblThrust">靜推力</span><span class="field-unit">N</span></label>
+                <input id="inThrust" type="number" step="1" min="1" data-bind="propulsion.static_thrust_n" />
+              </div>
+              <div class="field" data-search="eta_p 槳效 propulsion">
+                <label for="inEtaP"><span data-i18n="lblEtaP">螺旋槳效率</span><span class="field-unit">-</span></label>
+                <input id="inEtaP" type="number" step="0.02" min="0.1" max="0.99" data-bind="propulsion.eta_p" />
+              </div>
             </div>
-            <div class="field">
-              <label for="inMode" data-i18n="lblMode">保真度層級 Fidelity</label>
-              <select id="inMode">
-                <option value="L1" selected data-i18n="optL1">L1（9 項物理升級）</option>
-                <option value="L0" data-i18n="optL0">L0（舊版相容基準）</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="inCaliber" data-i18n="lblCaliber">重量口徑 Caliber</label>
-              <select id="inCaliber">
-                <option value="limit" selected data-i18n="optLimit">limit（MTOW 上限）</option>
-                <option value="bom" data-i18n="optBom">bom（設計 MTOW）</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="inSpan" data-i18n="lblSpan">翼展 Span (m)</label>
-              <input id="inSpan" type="number" step="0.05" />
-            </div>
-            <div class="field">
-              <label for="inAr" data-i18n="lblAr">展弦比 AR</label>
-              <input id="inAr" type="number" step="0.1" />
-            </div>
-            <div class="field">
-              <label for="inTaper" data-i18n="lblTaper">尖削比 Taper</label>
-              <input id="inTaper" type="number" step="0.05" />
-            </div>
-            <div class="field">
-              <label for="inVcr" data-i18n="lblVcr">巡航速度 V_cr (m/s)</label>
-              <input id="inVcr" type="number" step="0.5" />
-            </div>
-            <div class="field">
-              <label for="inPayload" data-i18n="lblPayload">任務酬載 Payload (kg)</label>
-              <input id="inPayload" type="number" step="0.1" />
-            </div>
-            <div class="field">
-              <label for="inTemp" data-i18n="lblTemp">環境溫度 Temp (&deg;C)</label>
-              <input id="inTemp" type="number" step="1" />
-            </div>
-            <div class="field">
-              <label for="inRh" data-i18n="lblRh">相對濕度 RH (%)</label>
-              <input id="inRh" type="number" step="5" />
-            </div>
-            <div class="field">
-              <label for="inCapAh" data-i18n="lblCapAh">電池容量 Battery (Ah)</label>
-              <input id="inCapAh" type="number" step="0.5" />
-            </div>
-            <div class="field" style="grid-column: span 2;">
-              <label for="inSparOdMm" data-i18n="lblSparOd">大樑外徑 Spar OD (mm)</label>
-              <input id="inSparOdMm" type="number" step="1" />
+          </div>
+
+          <div class="accordion" data-group="struct">
+            <button type="button" class="accordion-trigger">
+              <span data-i18n="grpStruct">結構與尾翼 Airframe</span>
+              <svg class="chev" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6l4 4 4-4" /></svg>
+            </button>
+            <div class="accordion-body">
+              <div class="field" data-search="spar od 大樑 外徑 structure mm">
+                <label for="inSparOdMm"><span data-i18n="lblSparOd">大樑外徑 OD</span><span class="field-unit">mm</span></label>
+                <input id="inSparOdMm" type="number" step="1" min="4" data-bind="structure.spar_od_m" data-scale="1000" />
+              </div>
+              <div class="field" data-search="spar thickness 大樑 壁厚 mm">
+                <label for="inSparT"><span data-i18n="lblSparT">大樑壁厚 t</span><span class="field-unit">mm</span></label>
+                <input id="inSparT" type="number" step="0.2" min="0.2" data-bind="structure.spar_thickness_m" data-scale="1000" />
+              </div>
+              <div class="field" data-search="tail arm 尾臂 fuselage">
+                <label for="inArmH"><span data-i18n="lblArmH">平尾力臂 l_h</span><span class="field-unit">m</span></label>
+                <input id="inArmH" type="number" step="0.05" min="0.2" data-bind="tail.arm_h_m" />
+              </div>
+              <div class="field" data-search="fuselage length 機身長">
+                <label for="inFuseLen"><span data-i18n="lblFuseLen">機身長度</span><span class="field-unit">m</span></label>
+                <input id="inFuseLen" type="number" step="0.05" min="0.3" data-bind="fuselage.length_m" />
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="panel">
-          <h3 data-i18n="hdrSpecJson">組態 JSON（進階）</h3>
-          <textarea id="specJsonEditor" rows="12" class="mono" style="width:100%; font-size:11px;"></textarea>
-        </div>
+        <div class="sidebar-foot">
+          <button id="openFullSpecBtn" type="button" class="primary" style="width:100%;">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2.5 4h11M2.5 8h7M2.5 12h9" /><circle cx="12.5" cy="8" r="1.5" />
+            </svg>
+            <span data-i18n="btnFullSpec">完整 12 子系統與 BOM 編輯器</span>
+          </button>
 
-        <div class="panel">
-          <h3 data-i18n="hdrAdvisories">診斷建議 Advisories</h3>
-          <div id="adviseList" class="status-line" data-i18n="advisePlaceholder">點擊「敏感度與診斷建議」檢視關鍵改善槓桿。</div>
+          <div id="yamlDropzone" class="yaml-drop" tabindex="0">
+            <span data-i18n="yamlDropHint">拖放 .yaml 檔至此匯入</span>
+            <input id="yamlFileInput" type="file" accept=".yaml,.yml" hidden />
+          </div>
+          <div class="yaml-actions">
+            <button id="yamlImportBtn" type="button" data-i18n="btnYamlImport">匯入 YAML</button>
+            <button id="yamlExportBtn" type="button" data-i18n="btnYamlExport">下載 YAML</button>
+          </div>
         </div>
       </aside>
 
-      <section>
-        <div id="kpiGrid" class="kpi-grid"></div>
+      <main class="main-stage">
+        <!-- MODE 1: SOLVE -->
+        <section class="mode-view" data-view="solve" aria-label="Solve Workbench">
+          <div id="kpiGrid" class="kpi-grid"></div>
 
-        <div class="charts-grid">
-          <div class="panel">
-            <div class="chart-head"><h3 data-i18n="chartVn">ASTM F3116-24 V-n 陣風與機動包線</h3></div>
-            <canvas id="vnChart" width="520" height="260"></canvas>
-          </div>
-          <div class="panel">
-            <div class="chart-head"><h3 data-i18n="chartTwWs">推重比–翼負荷約束圖 T/W–W/S</h3></div>
-            <canvas id="twWsChart" width="520" height="260"></canvas>
-          </div>
-          <div class="panel">
-            <div class="chart-head"><h3 data-i18n="chartSchrenk">Schrenk 10 站位剪力與彎矩</h3></div>
-            <canvas id="schrenkChart" width="520" height="260"></canvas>
-          </div>
-          <div class="panel">
-            <div class="chart-head">
-              <h3 data-i18n="chartMc">蒙地卡羅分佈 Monte Carlo</h3>
-              <select id="mcKpiSelect"></select>
+          <div class="solve-hero-grid">
+            <div class="panel planform-wrap">
+              <div class="panel-head">
+                <div>
+                  <h2 data-i18n="hdrPlanform">2D 參數化平面幾何與靜穩定標記</h2>
+                  <span class="panel-sub" data-i18n="subPlanform">Hover 或鍵盤 Tab 檢視元件尺寸、CG / AC / NP 與靜穩定裕度</span>
+                </div>
+                <span id="smPill" class="badge ok num">SM --</span>
+              </div>
+              <div class="planform-stage">
+                <svg id="planformSvg" class="planform-svg" viewBox="0 0 640 240" role="group" aria-label="2D Parametric Aircraft Planform"></svg>
+              </div>
+              <div id="planformHud" class="planform-hud">
+                <span data-i18n="planformDefaultHint">移動滑鼠至機翼、機身、水平尾翼、垂直尾翼或 CG / AC / NP 標記以檢視即時幾何數值。</span>
+                <span id="planformMetrics" class="mono num">--</span>
+              </div>
             </div>
-            <div id="mcStatsText" class="status-line mono" style="margin-bottom:6px;" data-i18n="notRunYet">尚未執行</div>
-            <canvas id="mcChart" width="520" height="240"></canvas>
-          </div>
-          <div class="panel">
-            <div class="chart-head"><h3 data-i18n="chartTornado">龍捲風敏感度 Tornado</h3></div>
-            <canvas id="tornadoChart" width="520" height="260"></canvas>
-          </div>
-          <div class="panel">
-            <div class="chart-head">
-              <h3 data-i18n="chartPareto">柏拉圖前沿 Pareto Frontier</h3>
-              <span id="paretoStatusText" class="status-line mono" data-i18n="notRunYet">尚未執行</span>
-            </div>
-            <canvas id="paretoChart" width="520" height="260"></canvas>
-          </div>
-        </div>
 
-        <div class="panel">
-          <h3 data-i18n="hdrRedlines">硬紅線與診斷目標</h3>
-          <div style="overflow-x:auto;">
-            <table>
-              <thead>
-                <tr>
-                  <th data-i18n="thTier">層級</th>
-                  <th data-i18n="thSymbol">Symbol</th>
-                  <th data-i18n="thName">項目名稱</th>
-                  <th data-i18n="thValue">數值</th>
-                  <th data-i18n="thThreshold">門檻</th>
-                  <th data-i18n="thMargin">餘裕</th>
-                  <th data-i18n="thStatus">狀態</th>
-                </tr>
-              </thead>
-              <tbody id="redlinesBody"></tbody>
-            </table>
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2 data-i18n="hdrAdvisories">診斷建議 Advisories</h2>
+                  <span class="panel-sub" data-i18n="subAdvisories">來自後端 /api/advise 敏感度槓桿分析</span>
+                </div>
+                <button id="quickSensBtn" type="button" class="ghost" data-i18n="btnGoSens">前往敏感度</button>
+              </div>
+              <div id="adviseList" class="advise-list">
+                <div class="panel-sub" data-i18n="advisePlaceholder">點擊「敏感度與診斷建議」取得後端改善槓桿。</div>
+              </div>
+            </div>
           </div>
-        </div>
 
-        <div class="panel">
-          <h3 data-i18n="hdrGate3">Gate 3 附加型實測日誌（Append-Only）</h3>
-          <div class="form-grid" style="grid-template-columns: repeat(4, 1fr); margin-bottom:10px;">
-            <div class="field"><label for="g3Id" data-i18n="g3Id">編號 ID</label><input id="g3Id" value="G3-01" /></div>
-            <div class="field"><label for="g3Subsystem" data-i18n="g3Subsystem">子系統 Subsystem</label><input id="g3Subsystem" value="aerodynamics" /></div>
-            <div class="field"><label for="g3Kpi" data-i18n="g3Kpi">指標 KPI</label><input id="g3Kpi" value="v_stall_ms" /></div>
-            <div class="field"><label for="g3Unit" data-i18n="g3Unit">單位 Unit</label><input id="g3Unit" value="m/s" /></div>
-            <div class="field"><label for="g3Pred" data-i18n="g3Pred">預測值 Predicted</label><input id="g3Pred" type="number" step="0.01" value="11.5" /></div>
-            <div class="field"><label for="g3Meas" data-i18n="g3Meas">實測值 Measured</label><input id="g3Meas" type="number" step="0.01" value="11.4" /></div>
-            <div class="field">
-              <label for="g3Status" data-i18n="g3Status">狀態 Status</label>
-              <select id="g3Status">
-                <option value="GREEN">GREEN</option>
-                <option value="YELLOW">YELLOW</option>
-                <option value="RED">RED</option>
-              </select>
+          <div class="charts-grid three-col">
+            <div class="panel">
+              <div class="panel-head">
+                <h3 data-i18n="chartVn">ASTM F3116-24 V-n 包線</h3>
+                <span id="vnHighlightTag" class="badge info" hidden>HIGHLIGHT</span>
+              </div>
+              <div class="chart-canvas-wrap"><canvas id="vnChart"></canvas></div>
+              <div id="vnMeta" class="chart-meta mono">--</div>
             </div>
-            <div class="field" style="display:flex; align-items:flex-end;">
-              <button id="gate3SubmitBtn" type="button" style="width:100%;" data-i18n="btnGate3Append">附加 Gate 3 紀錄</button>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h3 data-i18n="chartTwWs">推重比–翼負荷 T/W–W/S</h3>
+                <span id="twHighlightTag" class="badge info" hidden>HIGHLIGHT</span>
+              </div>
+              <div class="chart-canvas-wrap"><canvas id="twWsChart"></canvas></div>
+              <div id="twMeta" class="chart-meta mono">--</div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h3 data-i18n="chartSchrenk">Schrenk 10 站位剪力/彎矩</h3>
+                <span id="schrenkHighlightTag" class="badge info" hidden>HIGHLIGHT</span>
+              </div>
+              <div class="chart-canvas-wrap"><canvas id="schrenkChart"></canvas></div>
+              <div id="schrenkMeta" class="chart-meta mono">--</div>
             </div>
           </div>
-          <div style="overflow-x:auto;">
-            <table>
-              <thead>
-                <tr>
-                  <th data-i18n="g3ThId">ID</th>
-                  <th data-i18n="g3ThConfig">構型</th>
-                  <th data-i18n="g3ThKpi">KPI</th>
-                  <th data-i18n="g3ThPred">預測值</th>
-                  <th data-i18n="g3ThMeas">實測值</th>
-                  <th data-i18n="g3ThKcal">k_cal</th>
-                  <th data-i18n="g3ThStatus">狀態</th>
-                  <th data-i18n="g3ThNotes">備註</th>
-                </tr>
-              </thead>
-              <tbody id="gate3Body"></tbody>
-            </table>
+        </section>
+
+        <!-- MODE 2: EXPLORE & MATRIX -->
+        <section class="mode-view" data-view="explore" aria-label="Explore and Matrix">
+          <div class="action-bar">
+            <div class="action-bar-group">
+              <button id="mcRunBtn" type="button" class="primary" data-i18n="btnMc">執行 5,000 次蒙地卡羅</button>
+              <button id="sensBtn" type="button" data-i18n="btnSens">敏感度與診斷建議</button>
+              <button id="paretoBtn" type="button" data-i18n="btnPareto">執行 Pareto NSGA-II</button>
+              <button id="matrixRunBtn" type="button" data-i18n="btnMatrix">更新比較矩陣與紅隊</button>
+            </div>
+            <div class="action-bar-group">
+              <span class="badge info" data-i18n="liveBackendHint">真實後端 float64 向量化計算</span>
+            </div>
           </div>
-        </div>
-      </section>
+
+          <div class="charts-grid three-col">
+            <div class="panel">
+              <div class="panel-head">
+                <h3 data-i18n="chartMc">蒙地卡羅分佈 Monte Carlo</h3>
+                <div class="chart-controls">
+                  <select id="mcKpiSelect" aria-label="Monte Carlo KPI"></select>
+                </div>
+              </div>
+              <div class="chart-canvas-wrap"><canvas id="mcChart"></canvas></div>
+              <div id="mcStatsText" class="chart-meta mono" data-i18n="notRunYet">尚未執行</div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h3 data-i18n="chartTornado">龍捲風敏感度 Tornado</h3>
+                <span class="badge" id="tornadoKpiBadge">t_real_min</span>
+              </div>
+              <div class="chart-canvas-wrap"><canvas id="tornadoChart"></canvas></div>
+              <div id="tornadoMeta" class="chart-meta mono" data-i18n="notRunYet">尚未執行</div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h3 data-i18n="chartPareto">柏拉圖前沿 Pareto Frontier</h3>
+                <span id="paretoStatusText" class="badge" data-i18n="notRunYet">尚未執行</span>
+              </div>
+              <div class="chart-canvas-wrap"><canvas id="paretoChart"></canvas></div>
+              <div id="paretoPreviewBar" class="pareto-preview-bar" hidden>
+                <span id="paretoPreviewText" class="mono"></span>
+                <button id="applyParetoBtn" type="button" class="primary" data-i18n="btnApplyPareto">套用此組態</button>
+              </div>
+              <div id="paretoMeta" class="chart-meta mono" data-i18n="paretoHint">點擊任一前沿散點以預覽並套用設計變數</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 data-i18n="hdrMatrix">多構型比較矩陣（/api/matrix）</h2>
+                <span class="panel-sub" data-i18n="subMatrix">將當前構型與 data_dir 中其他 YAML 設定檔並列比較</span>
+              </div>
+              <span class="badge info" id="matrixCountBadge">0 Configs</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th data-i18n="thCfg">構型</th>
+                    <th>Span (m)</th>
+                    <th>AR</th>
+                    <th>OEW (kg)</th>
+                    <th>W_act (kg)</th>
+                    <th>V_s (m/s)</th>
+                    <th>L/D</th>
+                    <th>SM_C1</th>
+                    <th>t_real (min)</th>
+                    <th>SF_spar</th>
+                    <th>Taint</th>
+                    <th data-i18n="thStatus">狀態</th>
+                  </tr>
+                </thead>
+                <tbody id="matrixBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 data-i18n="hdrRedteam">紅隊極端情境壓力測試 Red-Team Scenarios (S0–S6b)</h2>
+                <span class="panel-sub" data-i18n="subRedteam">高溫、增阻、粗糙度與電池壓降下的 7 項耦合情境</span>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th data-i18n="thScenario">極端情境</th>
+                    <th>Temp</th>
+                    <th>V_cr</th>
+                    <th>t_real (min)</th>
+                    <th>RoC (m/s)</th>
+                    <th>SF_spar</th>
+                    <th>SF_skin80</th>
+                    <th data-i18n="thStatus">狀態</th>
+                  </tr>
+                </thead>
+                <tbody id="redteamBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- MODE 3: AUDIT & GATE 3 -->
+        <section class="mode-view" data-view="audit" aria-label="Audit and Gate 3">
+          <div class="charts-grid">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2 data-i18n="hdrFidelity">子系統獨立保真度切換器</h2>
+                  <span class="panel-sub" data-i18n="subFidelity">切換即切為 Per-Subsystem 模式呼叫後端；缺外部實測將報錯提示</span>
+                </div>
+                <span id="fidelityWarnBadge" class="badge warn" hidden>MissingFidelityData</span>
+              </div>
+              <div id="fidelityList"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2 data-i18n="hdrTaint">Taint Tracking % 來源汙染權重</h2>
+                  <span class="panel-sub" data-i18n="subTaint">依後端敏感度加權計算未實測風險佔比</span>
+                </div>
+                <span id="taintPctBadge" class="badge info num">Taint --</span>
+              </div>
+              <div id="taintBar" class="taint-bar" aria-label="Taint breakdown bar"></div>
+              <div id="taintLegend" class="taint-legend"></div>
+
+              <div id="warningsBox" class="warn-list"></div>
+
+              <div class="panel-head" style="margin-top:8px;">
+                <h3 data-i18n="hdrBibkey">RAG Provenance &amp; BibKey 公式出處</h3>
+                <button id="toggleBibDrawerBtn" type="button" class="ghost" data-i18n="btnExpandAll">展開/收合</button>
+              </div>
+              <div id="bibList" class="table-wrap"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 data-i18n="hdrRedlines">硬紅線與診斷目標（點擊列跳轉高亮圖表門檻）</h2>
+                <span class="panel-sub" data-i18n="subRedlines">Hard Redlines 決定 Pareto 可行域；Diagnostic 僅作工程警示</span>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th data-i18n="thTier">層級</th>
+                    <th>Symbol</th>
+                    <th data-i18n="thName">項目名稱</th>
+                    <th data-i18n="thValue">數值</th>
+                    <th data-i18n="thThreshold">門檻</th>
+                    <th data-i18n="thMargin">餘裕</th>
+                    <th data-i18n="thLinkedChart">關聯圖表</th>
+                    <th data-i18n="thStatus">狀態</th>
+                  </tr>
+                </thead>
+                <tbody id="redlinesBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 data-i18n="hdrGate3">Gate 3 附加型實測日誌（Append-Only）</h2>
+                <span class="panel-sub" data-i18n="subGate3">寫入外部 gate3_logs.jsonl；|k_cal - 1| &gt; 15% 亮漂移警示，禁止覆寫既有 ID</span>
+              </div>
+            </div>
+            <div class="g3-form">
+              <div class="field"><label for="g3Id">ID</label><input id="g3Id" type="text" class="mono" value="G3-01" /></div>
+              <div class="field"><label for="g3Subsystem" data-i18n="g3Sub">子系統</label><input id="g3Subsystem" type="text" value="aerodynamics" /></div>
+              <div class="field"><label for="g3Kpi">KPI</label><input id="g3Kpi" type="text" class="mono" value="v_stall_ms" /></div>
+              <div class="field"><label for="g3Unit" data-i18n="g3Unit">單位</label><input id="g3Unit" type="text" value="m/s" /></div>
+              <div class="field"><label for="g3Pred" data-i18n="g3Pred">預測值 Predicted</label><input id="g3Pred" type="number" step="0.01" value="11.5" /></div>
+              <div class="field"><label for="g3Meas" data-i18n="g3Meas">實測值 Measured</label><input id="g3Meas" type="number" step="0.01" value="11.4" /></div>
+              <div class="field">
+                <label for="g3Status" data-i18n="g3Status">狀態</label>
+                <select id="g3Status">
+                  <option value="GREEN">GREEN</option>
+                  <option value="YELLOW">YELLOW</option>
+                  <option value="RED">RED</option>
+                </select>
+              </div>
+              <div class="field" style="justify-content:flex-end;">
+                <button id="gate3SubmitBtn" type="button" class="primary" style="width:100%;" data-i18n="btnGate3Append">附加 Gate 3 紀錄</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th data-i18n="thCfg">構型</th>
+                    <th>KPI</th>
+                    <th data-i18n="g3ThPred">預測值</th>
+                    <th data-i18n="g3ThMeas">實測值</th>
+                    <th>k_cal</th>
+                    <th data-i18n="thStatus">狀態</th>
+                    <th data-i18n="g3ThNotes">備註</th>
+                  </tr>
+                </thead>
+                <tbody id="gate3Body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
-  </main>
+  </div>
+
+  <!-- Full 12-Subsystem & BOM Visual Editor Modal -->
+  <div id="fullSpecModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="fullSpecModalTitle">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h2 id="fullSpecModalTitle" data-i18n="modalTitle">完整 12 子系統與 BOM 視覺化編輯器（零原始 JSON）</h2>
+          <div class="panel-sub" data-i18n="modalSub">友善工程單位顯示，送出求解與下載 YAML 時換算為精確 SI float64</div>
+        </div>
+        <button id="closeFullSpecBtn" type="button" class="icon-btn" aria-label="Close Editor">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+        </button>
+      </div>
+      <div id="modalTabs" class="modal-tabs" role="tablist"></div>
+      <div id="modalBody" class="modal-body"></div>
+      <div class="modal-footer">
+        <div id="bomSummaryFooter" class="bom-summary mono num">BOM: -- kg · CG_x: -- m</div>
+        <div style="display:flex; gap:8px;">
+          <button id="modalCancelBtn" type="button" data-i18n="btnClose">關閉</button>
+          <button id="modalApplyBtn" type="button" class="primary" data-i18n="btnApplySolve">套用並重算</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="chartTooltip" class="tooltip" role="status" aria-live="polite"></div>
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="/static/app.js"></script>
 </body>

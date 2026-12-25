@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -213,6 +214,41 @@ def test_live_workbench_api_endpoints_and_5_exports(tmp_path: Path) -> None:
         for fmt in ("xlsx", "html", "tex", "param", "vspscript"):
             st_e, payload_e, _ = _req(f"/api/export/{fmt}", {"spec": spec_dict, "mode": "L1"})
             assert st_e == 200 and len(payload_e) > 100
+
+        # Dual-caliber solve returns both limit and bom bundles + constraints
+        st_b, both_raw, _ = _req("/api/solve", {"spec": spec_dict, "mode": "L1", "caliber": "both"})
+        assert st_b == 200
+        both_json = json.loads(both_raw)
+        assert "limit" in both_json and "bom" in both_json and "constraints" in both_json
+
+        # Matrix endpoint returns comparison rows and 7 Red-Team scenarios (S0..S6b)
+        st_m, mat_raw, _ = _req(
+            "/api/matrix",
+            {"specs": [spec_dict], "mode": "L1", "caliber": "limit", "include_redteam": True},
+        )
+        assert st_m == 200
+        mat_json = json.loads(mat_raw)
+        assert len(mat_json["matrix"]["rows"]) == 1
+        assert len(mat_json["redteam"][0]["scenarios"]) == 7
+
+        # YAML round-trip endpoints (/api/spec/to-yaml -> /api/spec/parse-yaml)
+        st_y, yaml_bytes, _ = _req("/api/spec/to-yaml", {"spec": spec_dict})
+        assert st_y == 200 and b"generic_trainer_180" in yaml_bytes
+        st_p, parsed_raw, _ = _req("/api/spec/parse-yaml", {"yaml": yaml_bytes.decode("utf-8")})
+        assert st_p == 200
+        parsed_spec = json.loads(parsed_raw)["spec"]
+        assert parsed_spec["name"] == spec_dict["name"]
+        assert parsed_spec["wing"]["span_m"] == spec_dict["wing"]["span_m"]
+
+        # Invalid YAML payload is rejected explicitly
+        bad_req = urllib.request.Request(
+            f"{base_url}/api/spec/parse-yaml",
+            data=json.dumps({"yaml": ""}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(bad_req, timeout=5.0)
+        assert exc_info.value.code == 422
     finally:
         server.should_exit = True
         thread.join(timeout=5.0)

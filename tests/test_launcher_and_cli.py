@@ -399,3 +399,31 @@ def test_launch_workbench_bat_offline_flags_and_ip_hygiene() -> None:
         for label, tok in raw_tokens.items():
             assert str(tok).lower() not in low, f"launch_workbench.bat matched forbidden token [{label}]"
 
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows cmd.exe batch execution check")
+def test_launch_workbench_bat_cmd_execution_no_syntax_error(tmp_path: Path) -> None:
+    """launch_workbench.bat parses cleanly in cmd.exe (no unescaped parens) and propagates doctor failure."""
+    repo_root = Path(__file__).resolve().parent.parent
+    bat_path = repo_root / "launch_workbench.bat"
+    raw_bytes = bat_path.read_bytes()
+    assert not raw_bytes.startswith(b"\xef\xbb\xbf"), "launch_workbench.bat must be UTF-8 without BOM"
+    assert b"\r\n" in raw_bytes, "launch_workbench.bat must use CRLF line endings for cmd.exe"
+
+    missing_dir = tmp_path / "nonexistent_data_dir"
+    proc = subprocess.run(
+        ["cmd.exe", "/c", str(bat_path), str(missing_dir)],
+        input="\n",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=20,
+        check=False,
+    )
+    combined = proc.stdout + "\n" + proc.stderr
+    assert proc.returncode != 0, f"Expected non-zero exit when doctor fails, got 0:\n{combined}"
+    assert "was unexpected at this time" not in combined, f"cmd.exe syntax error:\n{combined}"
+    assert "此時不應有" not in combined, f"cmd.exe syntax error:\n{combined}"
+    assert "[FAIL]" in combined and "vcore doctor" in combined, f"Expected doctor failure message:\n{combined}"
+
+

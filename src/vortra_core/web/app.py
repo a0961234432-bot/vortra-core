@@ -538,6 +538,31 @@ def create_app(
         yaml_text = yaml.safe_dump(spec_dict, sort_keys=False, allow_unicode=True)
         return {"spec": spec_dict, "yaml": yaml_text}
 
+    @app.post("/api/spec/parse-yaml")
+    async def api_spec_parse_yaml(request: Request) -> JSONResponse:
+        body = await _read_json_dict(request)
+        raw_yaml = body.get("yaml")
+        if not isinstance(raw_yaml, str) or not raw_yaml.strip():
+            raise PhysicsValidationError("'yaml' must be a non-empty string")
+        spec = _parse_spec_input(raw_yaml)
+        return JSONResponse(_sanitize_json({"spec": spec.model_dump(mode="json")}))
+
+    @app.post("/api/spec/to-yaml")
+    async def api_spec_to_yaml(request: Request) -> Response:
+        body = await _read_json_dict(request)
+        spec = _extract_spec_from_body(body)
+        stem = "".join(c if (c.isalnum() or c in "-_") else "_" for c in spec.name) or "vortra_uav"
+        yaml_text = yaml.safe_dump(
+            _sanitize_json(spec.model_dump(mode="json")),
+            sort_keys=False,
+            allow_unicode=True,
+        )
+        return Response(
+            content=yaml_text.encode("utf-8"),
+            media_type="text/yaml; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{stem}.yaml"'},
+        )
+
     @app.post("/api/solve")
     async def api_solve(request: Request) -> JSONResponse:
         body = await _read_json_dict(request)

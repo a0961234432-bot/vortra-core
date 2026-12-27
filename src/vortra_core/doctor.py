@@ -456,6 +456,80 @@ def _check_schema_v12() -> dict[str, Any]:
     )
 
 
+def _check_autotrim_smoke() -> dict[str, Any]:
+    try:
+        import math
+
+        from vortra_core.analysis.autotrim import auto_trim
+        from vortra_core.schema.autotrim import AutoTrimRequest, AutoTrimResult
+        from vortra_core.web.app import build_generic_sample_spec
+
+        sample_spec = build_generic_sample_spec()
+        res = auto_trim(AutoTrimRequest(spec=sample_spec, max_evals=12, timeout_s=2.0))
+
+        if not isinstance(res, AutoTrimResult):
+            return _make_result(
+                "autotrim_smoke",
+                "FAIL",
+                f"Auto-Trim 冒煙測試回傳型別異常：{type(res).__name__}",
+                remediation="請檢查 vortra_core/analysis/autotrim.py 的 auto_trim 實作。",
+            )
+        if res.status not in ("exact", "approximate", "solver_diverged"):
+            return _make_result(
+                "autotrim_smoke",
+                "FAIL",
+                f"Auto-Trim 冒煙測試回傳未知 status：{res.status!r}",
+                remediation="請檢查 AutoTrimResult.status 輸出契約。",
+            )
+        if res.evals_used < 1 or not math.isfinite(res.elapsed_s) or res.elapsed_s < 0.0:
+            return _make_result(
+                "autotrim_smoke",
+                "FAIL",
+                f"Auto-Trim 冒煙測試指標異常（evals_used={res.evals_used}, elapsed_s={res.elapsed_s}）。",
+                remediation="請檢查 auto_trim 的評估計數與計時邏輯。",
+            )
+        for d in res.diffs:
+            if not (
+                math.isfinite(d.before)
+                and math.isfinite(d.after)
+                and math.isfinite(d.delta_pct)
+            ):
+                return _make_result(
+                    "autotrim_smoke",
+                    "FAIL",
+                    f"Auto-Trim 冒煙測試 diff 含非有限數值：{d.field}",
+                    remediation="請檢查 auto_trim 的數值清理邏輯。",
+                )
+        for b in res.bottlenecks:
+            if not math.isfinite(b.severity):
+                return _make_result(
+                    "autotrim_smoke",
+                    "FAIL",
+                    f"Auto-Trim 冒煙測試 bottleneck severity 含非有限數值：{b.redline_a}",
+                    remediation="請檢查 auto_trim 的瓶頸歸因計算。",
+                )
+    except Exception as exc:
+        return _make_result(
+            "autotrim_smoke",
+            "FAIL",
+            f"L2 Auto-Trim 冒煙檢查失敗（{type(exc).__name__}: {exc}）",
+            remediation="請檢查 vortra_core/analysis/autotrim.py 與相依求解器模組。",
+            details={"error": str(exc)},
+        )
+
+    return _make_result(
+        "autotrim_smoke",
+        "OK",
+        f"L2 Auto-Trim 冒煙檢查通過（status={res.status}, reason={res.reason_code}, evals_used={res.evals_used}）。",
+        details={
+            "status": res.status,
+            "reason_code": res.reason_code,
+            "evals_used": res.evals_used,
+            "elapsed_s": res.elapsed_s,
+        },
+    )
+
+
 def run_doctor(
     *,
     data_dir: Path | None = None,
@@ -469,6 +543,7 @@ def run_doctor(
         _check_web_assets(),
         _check_rag_data(),
         _check_schema_v12(),
+        _check_autotrim_smoke(),
         _check_data_dir(data_dir, config),
         _check_port(port, host=host),
     ]

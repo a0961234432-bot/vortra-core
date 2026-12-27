@@ -68,6 +68,9 @@
         <span id="statusBanner" class="status-banner">初始化中...</span>
         <span id="oobBadge" class="badge warn" hidden>EXTRAPOLATION_WARN</span>
         <span id="dirtyBadge" class="badge info" hidden data-i18n="dirtyUnapplied">有未套用異動</span>
+        <span id="autoSizedBadge" class="badge info" hidden></span>
+        <span class="badge info autosized-pill" data-autosized-for="wing.x_spar_m" hidden>wing.x_spar_m · auto-sized</span>
+        <span class="badge info autosized-pill" data-autosized-for="tail.volume_h" hidden>tail.volume_h · auto-sized</span>
         <span id="exportStatus" class="status-export mono"></span>
       </div>
       <div class="subbar-right">
@@ -85,6 +88,14 @@
           <button type="button" class="active" id="autoSolveBtn" data-i18n="solveAuto">Auto 250ms</button>
           <button type="button" id="manualSolveBtn" data-i18n="solveManual">Manual</button>
         </div>
+        <button id="autoTrimBtn" type="button">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.5 5h11M2.5 11h11" />
+            <circle cx="6" cy="5" r="1.5" />
+            <circle cx="10.5" cy="11" r="1.5" />
+          </svg>
+          <span data-i18n="btnAutoTrim">Auto-Trim</span>
+        </button>
         <button id="solveBtn" type="button" class="primary" data-i18n="btnSolve">執行求解</button>
       </div>
     </div>
@@ -116,11 +127,11 @@
                 <input id="inName" type="text" class="mono" data-bind="name" />
               </div>
               <div class="field" data-search="span 翼展 wing">
-                <label for="inSpan"><span data-i18n="lblSpan">翼展 Span</span><span class="field-unit">m</span></label>
+                <label for="inSpan"><span><span data-i18n="lblSpan">翼展 Span</span> <span class="badge info autosized-pill" data-autosized-for="wing.span_m" hidden>auto-sized</span></span><span class="field-unit">m</span></label>
                 <input id="inSpan" type="number" step="0.05" min="0.2" data-bind="wing.span_m" />
               </div>
               <div class="field" data-search="ar aspect 展弦比 wing">
-                <label for="inAr"><span data-i18n="lblAr">展弦比 AR</span><span class="field-unit">-</span></label>
+                <label for="inAr"><span><span data-i18n="lblAr">展弦比 AR</span> <span class="badge info autosized-pill" data-autosized-for="wing.aspect_ratio" hidden>auto-sized</span></span><span class="field-unit">-</span></label>
                 <input id="inAr" type="number" step="0.2" min="1" data-bind="wing.aspect_ratio" />
               </div>
               <div class="field" data-search="taper 尖削比 wing">
@@ -311,11 +322,11 @@
                 </div>
               </div>
               <div class="field" data-search="spar od 大樑 外徑 structure mm">
-                <label for="inSparOdMm"><span data-i18n="lblSparOd">大樑外徑 OD</span><span class="field-unit">mm</span></label>
+                <label for="inSparOdMm"><span><span data-i18n="lblSparOd">大樑外徑 OD</span> <span class="badge info autosized-pill" data-autosized-for="structure.spar_od_m" hidden>auto-sized</span></span><span class="field-unit">mm</span></label>
                 <input id="inSparOdMm" type="number" step="1" min="4" data-bind="structure.spar_od_m" data-scale="1000" />
               </div>
               <div class="field" data-search="spar thickness 大樑 壁厚 mm">
-                <label for="inSparT"><span data-i18n="lblSparT">大樑壁厚 t</span><span class="field-unit">mm</span></label>
+                <label for="inSparT"><span><span data-i18n="lblSparT">大樑壁厚 t</span> <span class="badge info autosized-pill" data-autosized-for="structure.spar_thickness_m" hidden>auto-sized</span></span><span class="field-unit">mm</span></label>
                 <input id="inSparT" type="number" step="0.2" min="0.2" data-bind="structure.spar_thickness_m" data-scale="1000" />
               </div>
               <div class="field" data-search="tail arm 尾臂 fuselage">
@@ -663,6 +674,50 @@
       </div>
     </div>
   </div>
+
+  <!-- Native L2 Auto-Trim Diff Confirmation Modal -->
+  <dialog id="autoTrimModal" aria-labelledby="autoTrimModalTitle">
+    <div class="modal-header">
+      <div class="autotrim-title-group">
+        <h1 id="autoTrimModalTitle" data-i18n="autoTrimModalTitle">L2 Auto-Trim 變更預覽（Before → After）</h1>
+        <span id="autoTrimStatusBadge" class="badge info">--</span>
+      </div>
+      <button id="closeAutoTrimModalBtn" type="button" class="icon-btn" aria-label="Close Auto-Trim Dialog">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+      </button>
+    </div>
+    <div class="modal-body autotrim-body">
+      <div id="autoTrimMetaText" class="autotrim-meta mono num"></div>
+      <div id="autoTrimMeasuredWarn" class="preset-hint autotrim-warn" hidden>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 2.2L14 13H2L8 2.2zM8 6.5v3M8 11.3v.2" />
+        </svg>
+        <span data-i18n="autoTrimMeasuredWarn">注意：本次結果覆寫了標記為 measured 的實測參數。</span>
+      </div>
+      <div class="table-wrap autotrim-diff-wrap">
+        <table class="diff-table">
+          <thead>
+            <tr>
+              <th data-i18n="thAutoTrimField">設計變數</th>
+              <th>Before</th>
+              <th>After</th>
+              <th data-i18n="thAutoTrimDelta">變化量 Δ%</th>
+              <th data-i18n="thAutoTrimProv">來源</th>
+            </tr>
+          </thead>
+          <tbody id="autoTrimDiffBody"></tbody>
+        </table>
+      </div>
+      <div id="autoTrimBottlenecks" class="autotrim-bottlenecks" hidden></div>
+    </div>
+    <div class="modal-footer">
+      <span class="panel-sub" data-i18n="autoTrimFooterHint">按「取消」不異動任何規格；按「確認套用」僅更新記憶體規格並重算。</span>
+      <div class="autotrim-footer-actions">
+        <button id="autoTrimCancelBtn" type="button" autofocus data-i18n="btnCancel">取消</button>
+        <button id="autoTrimApplyBtn" type="button" class="primary" data-i18n="btnConfirmApply">確認套用</button>
+      </div>
+    </div>
+  </dialog>
 
   <div id="chartTooltip" class="tooltip" role="status" aria-live="polite"></div>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>

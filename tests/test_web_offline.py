@@ -10,6 +10,7 @@ import re
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -20,6 +21,7 @@ from typing import Any
 
 import pytest
 import uvicorn
+import yaml
 
 EDGE_EXE = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
 WEB_STATIC_DIR = Path(__file__).resolve().parent.parent / "src" / "vortra_core" / "web" / "static"
@@ -1094,5 +1096,460 @@ def test_headless_edge_v11_topology_controls_presets_svg_and_html_parity(tmp_pat
                 edge_proc.wait(timeout=5)
             server.should_exit = True
             thread.join(timeout=5.0)
+
+
+def _http_post_json(url: str, payload: dict[str, Any], timeout: float = 15.0) -> tuple[int, dict[str, Any]]:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+
+def test_t_sch_02_03_http_schema_v12_extensions_and_backfill(tmp_path: Path) -> None:
+    """T-SCH-02 / T-SCH-03 (HTTP): schema_version backfill/upgrade, lossless extensions, HTTP 422 guards."""
+    from vortra_core import __version__
+
+    base_url, server, thread = _start_live_server(tmp_path)
+    try:
+        with urllib.request.urlopen(f"{base_url}/api/health", timeout=5.0) as resp:
+            assert resp.status == 200
+            health = json.loads(resp.read().decode("utf-8"))
+        assert health["version"] == __version__
+
+        with urllib.request.urlopen(f"{base_url}/api/sample-spec", timeout=5.0) as resp:
+            base_spec = json.loads(resp.read().decode("utf-8"))["spec"]
+
+        # 1. Legacy v1.1 YAML string (omitting schema_version) backfills "1.1" on /api/spec/parse-yaml
+        legacy_dict = json.loads(json.dumps(base_spec))
+        legacy_dict.pop("schema_version", None)
+        legacy_dict.pop("extensions", None)
+        legacy_yaml = yaml.safe_dump(legacy_dict, sort_keys=False, allow_unicode=True)
+
+        st_parse_v11, parsed_v11 = _http_post_json(f"{base_url}/api/spec/parse-yaml", {"yaml": legacy_yaml})
+        assert st_parse_v11 == 200
+        assert parsed_v11["spec"]["schema_version"] == "1.1"
+        assert parsed_v11["spec"]["extensions"] == {}
+
+        # JSON dict payload omitting schema_version defaults to "1.2"
+        req_to_y_json = urllib.request.Request(
+            f"{base_url}/api/spec/to-yaml",
+            data=json.dumps({"spec": legacy_dict}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req_to_y_json, timeout=10.0) as resp:
+            assert resp.status == 200
+            json_default_yaml = yaml.safe_load(resp.read().decode("utf-8"))
+        assert json_default_yaml["schema_version"] == "1.2"
+
+        # 2. v1.2 lossless extensions passthrough across parse-yaml -> solve -> to-yaml
+        ext_payload = {
+            "vortra_cad": {"fillet_mm": 2.5},
+            "vortra_agent": {"dag_id": "n1", "tags": ["a", "b"], "flag": True, "empty": None},
+        }
+        v12_dict = json.loads(json.dumps(base_spec))
+        v12_dict["schema_version"] = "1.2"
+        v12_dict["extensions"] = ext_payload
+        v12_yaml = yaml.safe_dump(v12_dict, sort_keys=False, allow_unicode=True)
+
+        st_p12, parsed_v12 = _http_post_json(f"{base_url}/api/spec/parse-yaml", {"yaml": v12_yaml})
+        assert st_p12 == 200
+        assert parsed_v12["spec"]["schema_version"] == "1.2"
+        assert parsed_v12["spec"]["extensions"] == ext_payload
+
+        st_solve12, solve_v12 = _http_post_json(
+            f"{base_url}/api/solve",
+            {"spec": parsed_v12["spec"], "mode": "L1", "caliber": "limit"},
+        )
+        assert st_solve12 == 200 and "aerodynamics" in solve_v12
+
+        # 3. /api/spec/to-yaml upgrades "1.1" -> "1.2" when extensions is non-empty
+        v11_with_ext = json.loads(json.dumps(base_spec))
+        v11_with_ext["schema_version"] = "1.1"
+        v11_with_ext["extensions"] = ext_payload
+        req_upgrade = urllib.request.Request(
+            f"{base_url}/api/spec/to-yaml",
+            data=json.dumps({"spec": v11_with_ext}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req_upgrade, timeout=10.0) as resp:
+            assert resp.status == 200
+            upgraded_obj = yaml.safe_load(resp.read().decode("utf-8"))
+        assert upgraded_obj["schema_version"] == "1.2"
+        assert upgraded_obj["extensions"] == ext_payload
+
+        # 4. Invalid extensions -> HTTP 422 on /api/spec/parse-yaml and /api/solve
+        deep_node: Any = 1
+        for _ in range(9):
+            deep_node = {"k": deep_node}
+        big_str = "x" * 65540
+
+        invalid_ext_cases: list[Any] = [
+            {"bad key!": {"a": 1}},
+            {"a" * 65: {"a": 1}},
+            {"valid_ns": "not_a_dict"},
+            {"valid_ns": deep_node},
+            {"valid_ns": {"blob": big_str}},
+        ]
+        for bad_ext in invalid_ext_cases:
+            bad_spec = json.loads(json.dumps(base_spec))
+            bad_spec["extensions"] = bad_ext
+            bad_yaml = yaml.safe_dump(bad_spec, sort_keys=False, allow_unicode=True)
+            for ep, payload in (
+                ("/api/spec/parse-yaml", {"yaml": bad_yaml}),
+                ("/api/solve", {"spec": bad_spec, "mode": "L1", "caliber": "limit"}),
+            ):
+                req_bad = urllib.request.Request(
+                    f"{base_url}{ep}",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                )
+                with pytest.raises(urllib.error.HTTPError) as exc_info:
+                    urllib.request.urlopen(req_bad, timeout=5.0)
+                assert exc_info.value.code == 422
+
+        # Non-finite NaN / Inf & YAML datetime & non-string dict key cases
+        yaml_nan = yaml.safe_dump(base_spec, sort_keys=False) + "\nextensions:\n  valid_ns:\n    val: .nan\n"
+        yaml_dt = yaml.safe_dump(base_spec, sort_keys=False) + "\nextensions:\n  valid_ns:\n    dt: 2026-12-27\n"
+        yaml_int_key = yaml.safe_dump(base_spec, sort_keys=False) + "\nextensions:\n  valid_ns:\n    123: bad\n"
+        for bad_yaml_str in (yaml_nan, yaml_dt, yaml_int_key):
+            req_bad_y = urllib.request.Request(
+                f"{base_url}/api/spec/parse-yaml",
+                data=json.dumps({"yaml": bad_yaml_str}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with pytest.raises(urllib.error.HTTPError) as exc_info:
+                urllib.request.urlopen(req_bad_y, timeout=5.0)
+            assert exc_info.value.code == 422
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5.0)
+
+
+def test_t_web_02_autotrim_concurrent_409_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T-WEB-02: Concurrent POST /api/autotrim while autotrim_lock is held returns HTTP 409 Conflict."""
+    import vortra_core.web.app  # noqa: F401
+    from vortra_core.physics.solver import solve_single
+    from vortra_core.schema.autotrim import AutoTrimRequest, AutoTrimResult
+
+    web_app_mod = sys.modules["vortra_core.web.app"]
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    def _slow_auto_trim(req: AutoTrimRequest) -> AutoTrimResult:
+        entered.set()
+        assert release.wait(timeout=10.0), "Timed out waiting for release signal"
+        bundle = solve_single(req.spec, mode=None, caliber=req.caliber)
+        return AutoTrimResult(
+            status="exact",
+            reason_code="already_feasible",
+            spec=req.spec.model_copy(deep=True),
+            auto_sized_fields=[],
+            diffs=[],
+            before_bundle=bundle,
+            after_bundle=bundle.model_copy(deep=True),
+            bottlenecks=[],
+            evals_used=1,
+            elapsed_s=0.05,
+            message="mocked slow autotrim completed",
+        )
+
+    monkeypatch.setattr(web_app_mod, "auto_trim", _slow_auto_trim)
+    base_url, server, thread = _start_live_server(tmp_path)
+    try:
+        with urllib.request.urlopen(f"{base_url}/api/sample-spec", timeout=5.0) as resp:
+            spec_dict = json.loads(resp.read().decode("utf-8"))["spec"]
+
+        # Validation fail-fast check: unknown locked_vars -> HTTP 422
+        bad_req = urllib.request.Request(
+            f"{base_url}/api/autotrim",
+            data=json.dumps({"spec": spec_dict, "locked_vars": ["mission.payload_kg"]}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_422:
+            urllib.request.urlopen(bad_req, timeout=5.0)
+        assert exc_422.value.code == 422
+
+        first_result: dict[str, Any] = {}
+        first_err: list[BaseException] = []
+
+        def _first_call() -> None:
+            try:
+                st, body = _http_post_json(
+                    f"{base_url}/api/autotrim",
+                    {"spec": spec_dict, "caliber": "limit"},
+                    timeout=15.0,
+                )
+                first_result["status"] = st
+                first_result["body"] = body
+            except BaseException as exc:  # pragma: no cover
+                first_err.append(exc)
+
+        t1 = threading.Thread(target=_first_call, daemon=True)
+        t1.start()
+        assert entered.wait(timeout=5.0), "First /api/autotrim did not enter auto_trim"
+
+        # Second concurrent call must immediately fail with HTTP 409 Conflict
+        req2 = urllib.request.Request(
+            f"{base_url}/api/autotrim",
+            data=json.dumps({"spec": spec_dict, "caliber": "limit"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_409:
+            urllib.request.urlopen(req2, timeout=5.0)
+        assert exc_409.value.code == 409
+
+        release.set()
+        t1.join(timeout=10.0)
+        assert not first_err, f"First /api/autotrim failed: {first_err}"
+        assert first_result.get("status") == 200
+        assert first_result["body"]["reason_code"] == "already_feasible"
+    finally:
+        release.set()
+        server.should_exit = True
+        thread.join(timeout=5.0)
+
+
+@pytest.mark.skipif(not EDGE_EXE.exists(), reason="Local msedge.exe not available for headless test")
+def test_t_web_01_headless_edge_autotrim_diff_modal_cancel_apply_and_badges(tmp_path: Path) -> None:
+    """T-WEB-01: Headless Edge real-engine Auto-Trim diff modal (Cancel vs Apply, badges, extensions, reset)."""
+    from vortra_core.web.app import build_generic_sample_spec, create_app
+
+    spec = build_generic_sample_spec()
+    degraded = spec.model_copy(
+        update={
+            "schema_version": "1.2",
+            "wing": spec.wing.model_copy(update={"x_spar_m": 0.25}),
+            "structure": spec.structure.model_copy(
+                update={"spar_thickness_m": 0.0005, "boom_od_m": 0.028}
+            ),
+            "extensions": {"vortra_cad": {"fillet_mm": 2.5}, "vortra_agent": {"dag_id": "n1"}},
+        }
+    )
+    degraded.to_yaml(tmp_path / "configs" / "degraded_autotrim.yaml")
+
+    port = _free_port()
+    app = create_app(data_dir=tmp_path, default_config="degraded_autotrim.yaml", default_lang="zh-TW")
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/health", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.05)
+
+    cdp_port = _free_port()
+    edge_proc: subprocess.Popen[str] | None = None
+    cdp: _MiniCDPClient | None = None
+
+    with tempfile.TemporaryDirectory() as user_data_dir:
+        try:
+            edge_proc = subprocess.Popen(
+                [
+                    str(EDGE_EXE),
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    f"--user-data-dir={user_data_dir}",
+                    f"--remote-debugging-port={cdp_port}",
+                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                    "about:blank",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            ws_url = ""
+            dl = time.monotonic() + 10.0
+            while time.monotonic() < dl:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
+                        targets = json.loads(r.read().decode("utf-8"))
+                        pages = [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+                        if pages:
+                            ws_url = pages[0]["webSocketDebuggerUrl"]
+                            break
+                except Exception:
+                    time.sleep(0.1)
+            assert ws_url, "Headless Edge CDP target did not start"
+
+            cdp = _MiniCDPClient(ws_url)
+            cdp.call("Runtime.enable")
+            cdp.call("Log.enable")
+            cdp.call("Network.enable")
+            cdp.call("Page.enable")
+            cdp.call("Page.navigate", {"url": base_url})
+
+            def _eval(expr: str) -> Any:
+                res = cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+                return res.get("result", {}).get("value")
+
+            ready = False
+            for _ in range(100):
+                if _eval(
+                    "Boolean(document.querySelector('#autoTrimBtn')) && "
+                    "document.querySelector('#healthBadge')?.textContent?.includes('1.2.0') && "
+                    "(document.querySelector('#kpiGrid')?.children?.length || 0) > 0 && "
+                    "Boolean(document.querySelector('#statusBanner')?.textContent?.includes('Solve complete') || "
+                    "document.querySelector('#statusBanner')?.textContent?.includes('求解完成'))"
+                ):
+                    ready = True
+                    break
+                time.sleep(0.1)
+            assert ready, "v1.2 Workbench UI failed to initialize"
+
+            spar_t_before = float(_eval("Number(document.querySelector('#inSparT')?.value)"))
+
+            # Helper to trigger real #yamlExportBtn and capture the YAML text sent back by /api/spec/to-yaml
+            _eval(
+                "(() => {"
+                " window.__capturedYamlText = null;"
+                " const origCreate = URL.createObjectURL.bind(URL);"
+                " URL.createObjectURL = (blob) => {"
+                "   if (blob && typeof blob.text === 'function') {"
+                "     blob.text().then(t => { window.__capturedYamlText = t; });"
+                "   }"
+                "   return origCreate(blob);"
+                " };"
+                "})()"
+            )
+
+            def _capture_ui_yaml() -> dict[str, Any]:
+                _eval("window.__capturedYamlText = null; document.querySelector('#yamlExportBtn').click()")
+                for _ in range(50):
+                    txt = _eval("window.__capturedYamlText")
+                    if txt:
+                        return yaml.safe_load(txt)
+                    time.sleep(0.05)
+                raise AssertionError("Timed out waiting for #yamlExportBtn YAML payload")
+
+            yaml_before = _capture_ui_yaml()
+            assert yaml_before["schema_version"] == "1.2"
+            assert yaml_before["extensions"] == {
+                "vortra_cad": {"fillet_mm": 2.5},
+                "vortra_agent": {"dag_id": "n1"},
+            }
+
+            # 1. Click #autoTrimBtn -> native <dialog> modal opens -> Cancel leaves spec & YAML untouched
+            _eval("document.querySelector('#autoTrimBtn').click()")
+            modal_opened = False
+            for _ in range(200):
+                if _eval("Boolean(document.querySelector('#autoTrimModal')?.open)"):
+                    modal_opened = True
+                    break
+                time.sleep(0.1)
+            assert modal_opened, (
+                f"Auto-Trim modal did not open; status={_eval('document.querySelector(\"#statusBanner\")?.textContent')!r}"
+            )
+
+            diff_rows = _eval("document.querySelectorAll('#autoTrimDiffBody tr').length")
+            assert diff_rows >= 1
+            _eval("document.querySelector('#autoTrimCancelBtn').click()")
+            assert _eval("Boolean(document.querySelector('#autoTrimModal')?.open)") is False
+            assert float(_eval("Number(document.querySelector('#inSparT')?.value)")) == pytest.approx(
+                spar_t_before, abs=1e-9
+            )
+            assert _eval("Boolean(document.querySelector('#autoSizedBadge')?.hidden)") is True
+            yaml_after_cancel = _capture_ui_yaml()
+            assert yaml_after_cancel == yaml_before
+
+            # 2. Click #autoTrimBtn again -> Apply updates spec, shows badges, preserves extensions
+            _eval("document.querySelector('#autoTrimBtn').click()")
+            modal_reopened = False
+            for _ in range(150):
+                if _eval("Boolean(document.querySelector('#autoTrimModal')?.open)"):
+                    modal_reopened = True
+                    break
+                time.sleep(0.1)
+            assert modal_reopened, "Auto-Trim modal did not reopen"
+
+            apply_disabled = _eval("Boolean(document.querySelector('#autoTrimApplyBtn')?.disabled)")
+            assert apply_disabled is False
+            _eval("document.querySelector('#autoTrimApplyBtn').click()")
+
+            applied_ok = False
+            for _ in range(100):
+                if _eval(
+                    "!document.querySelector('#autoTrimModal')?.open && "
+                    "!document.querySelector('#autoSizedBadge')?.hidden"
+                ):
+                    applied_ok = True
+                    break
+                time.sleep(0.1)
+            assert applied_ok, "Auto-Trim apply did not update #autoSizedBadge"
+
+            badge_text = _eval("document.querySelector('#autoSizedBadge')?.textContent || ''") or ""
+            assert "auto-sized:" in badge_text
+            visible_field_badges = _eval(
+                "Array.from(document.querySelectorAll('[data-autosized-for]'))"
+                ".filter(n => !n.hidden).map(n => n.dataset.autosizedFor)"
+            )
+            assert len(visible_field_badges) >= 1
+            assert "wing.x_spar_m" in visible_field_badges
+            assert "tail.volume_h" in visible_field_badges
+            for field_name in visible_field_badges:
+                assert field_name in badge_text
+
+            # Verify real UI YAML export preserves schema_version="1.2", extensions, and "auto-sized" provenance
+            yaml_after_apply = _capture_ui_yaml()
+            assert yaml_after_apply["schema_version"] == "1.2"
+            assert yaml_after_apply["extensions"] == {
+                "vortra_cad": {"fillet_mm": 2.5},
+                "vortra_agent": {"dag_id": "n1"},
+            }
+            assert any(v == "auto-sized" for v in yaml_after_apply.get("provenance", {}).values())
+
+            # 3. Switching config clears stale auto-sized badges
+            _eval("document.querySelector('#loadSampleBtn').click()")
+            badges_cleared = False
+            for _ in range(100):
+                if _eval(
+                    "Boolean(document.querySelector('#autoSizedBadge')?.hidden) && "
+                    "Array.from(document.querySelectorAll('[data-autosized-for]')).every(n => n.hidden)"
+                ):
+                    badges_cleared = True
+                    break
+                time.sleep(0.1)
+            assert badges_cleared, "Stale auto-sized badges were not cleared on config switch"
+
+            cdp.drain_events(0.3)
+            console_errors = [
+                ev
+                for ev in cdp.events
+                if (ev.get("method") == "Runtime.consoleAPICalled" and ev.get("params", {}).get("type") == "error")
+                or ev.get("method") == "Runtime.exceptionThrown"
+            ]
+            network_errors = [ev for ev in cdp.events if ev.get("method") == "Network.loadingFailed"]
+            external_reqs = [
+                ev.get("params", {}).get("request", {}).get("url", "")
+                for ev in cdp.events
+                if ev.get("method") == "Network.requestWillBeSent"
+                and not ev.get("params", {}).get("request", {}).get("url", "").startswith((base_url, "data:"))
+            ]
+            assert not console_errors, f"Console errors in T-WEB-01: {console_errors}"
+            assert not network_errors, f"Network errors in T-WEB-01: {network_errors}"
+            assert not external_reqs, f"External requests in T-WEB-01: {external_reqs}"
+        finally:
+            if cdp is not None:
+                cdp.close()
+            if edge_proc is not None:
+                edge_proc.terminate()
+                edge_proc.wait(timeout=5)
+            server.should_exit = True
+            thread.join(timeout=5.0)
+
 
 

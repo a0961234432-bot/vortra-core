@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import re
@@ -16,7 +17,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from vortra_core import __version__
 from vortra_core.analysis.advise import advise
+from vortra_core.analysis.autotrim import auto_trim
 from vortra_core.analysis.matrix import (
     compare_configs,
     compute_tw_ws_constraints,
@@ -59,6 +62,7 @@ from vortra_core.schema.aircraft import (
     TailSpec,
     WingSpec,
 )
+from vortra_core.schema.autotrim import AutoTrimRequest
 from vortra_core.schema.results import DualCaliberBundle, SolveBundle
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -264,6 +268,8 @@ def _parse_spec_input(raw: Any) -> AircraftSpec:
             raise PhysicsValidationError(f"Invalid YAML spec payload: {exc}") from exc
         if not isinstance(loaded, dict):
             raise PhysicsValidationError("YAML spec payload must be a mapping")
+        if "schema_version" not in loaded:
+            loaded = {**loaded, "schema_version": "1.1"}
         return AircraftSpec.model_validate(loaded)
     if isinstance(raw, dict):
         return AircraftSpec.model_validate(raw)
@@ -445,7 +451,7 @@ def create_app(
     validated_lang = _parse_lang(default_lang, default="zh-TW")
     app = FastAPI(
         title="vortra-core Offline Engineering Workbench",
-        version="0.1.0",
+        version=__version__,
         docs_url=None,
         redoc_url=None,
     )
@@ -462,6 +468,7 @@ def create_app(
     app.state.gate3_log_path = gate3_path
     app.state.default_config = default_config
     app.state.default_lang = validated_lang
+    app.state.autotrim_lock = asyncio.Lock()
 
     @app.middleware("http")
     async def _security_headers(request: Request, call_next: Any) -> Response:
@@ -509,7 +516,7 @@ def create_app(
     async def api_health() -> dict[str, Any]:
         return {
             "status": "ok",
-            "version": "0.1.0",
+            "version": __version__,
             "offline": True,
             "data_dir": str(app.state.data_dir),
             "default_config": app.state.default_config,
@@ -557,8 +564,11 @@ def create_app(
         body = await _read_json_dict(request)
         spec = _extract_spec_from_body(body)
         stem = "".join(c if (c.isalnum() or c in "-_") else "_" for c in spec.name) or "vortra_uav"
+        data = spec.model_dump(mode="json")
+        if spec.extensions and data.get("schema_version") == "1.1":
+            data["schema_version"] = "1.2"
         yaml_text = yaml.safe_dump(
-            _sanitize_json(spec.model_dump(mode="json")),
+            _sanitize_json(data),
             sort_keys=False,
             allow_unicode=True,
         )
@@ -585,6 +595,27 @@ def create_app(
             cd = compute_tw_ws_constraints(spec, mode=cd_mode, caliber="limit")
             payload["constraints"] = cd.model_dump(mode="json")
         return JSONResponse(_sanitize_json(payload))
+
+    @app.post("/api/autotrim")
+    async def api_autotrim(request: Request) -> JSONResponse:
+        body = await _read_json_dict(request)
+        spec = _extract_spec_from_body(body)
+        req_payload: dict[str, Any] = {"spec": spec}
+        if "spec" in body or "yaml" in body or "wing" not in body:
+            for k, v in body.items():
+                if k not in ("spec", "yaml"):
+                    req_payload[k] = v
+        req = AutoTrimRequest.model_validate(req_payload)
+
+        lock: asyncio.Lock = app.state.autotrim_lock
+        if lock.locked():
+            raise HTTPException(status_code=409, detail="Auto-Trim job is already running")
+        await lock.acquire()
+        try:
+            res = await asyncio.to_thread(auto_trim, req)
+        finally:
+            lock.release()
+        return JSONResponse(_sanitize_json(res.model_dump(mode="json")))
 
     @app.post("/api/matrix")
     async def api_matrix(request: Request) -> JSONResponse:

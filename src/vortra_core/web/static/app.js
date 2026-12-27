@@ -78,7 +78,19 @@
       caliberBoth: "both 並列",
       solveAuto: "Auto 250ms",
       solveManual: "Manual",
+      btnAutoTrim: "Auto-Trim",
       btnSolve: "執行求解",
+      autoTrimModalTitle: "L2 Auto-Trim 變更預覽（Before → After）",
+      autoTrimMeasuredWarn: "注意：本次結果覆寫了標記為 measured 的實測參數。",
+      thAutoTrimField: "設計變數",
+      thAutoTrimDelta: "變化量 Δ%",
+      thAutoTrimProv: "來源",
+      autoTrimFooterHint: "按「取消」不異動任何規格；按「確認套用」僅更新記憶體規格並重算。",
+      autoTrimEmptyDiff: "無須調整設計變數（已滿足紅線或未能產生有效修正）。",
+      autoTrimBottleneckTitle: "INFEASIBLE 瓶頸歸因與解鎖建議 (Top-3)",
+      autoTrimRunning: "執行 L2 Auto-Trim 最佳化中...",
+      autoTrimApplied: "已套用 Auto-Trim 規格並完成求解",
+      autoTrimFail: (err) => `Auto-Trim 失敗：${err}`,
       sidebarTitle: "參數快速編輯",
       grpQuick: "常用調參 Quick Tune",
       grpAirfoil: "翼型與氣動係數 Airfoil",
@@ -232,7 +244,19 @@
       caliberBoth: "both (Side-by-Side)",
       solveAuto: "Auto 250ms",
       solveManual: "Manual",
+      btnAutoTrim: "Auto-Trim",
       btnSolve: "Run Solve",
+      autoTrimModalTitle: "L2 Auto-Trim Diff Preview (Before → After)",
+      autoTrimMeasuredWarn: "Warning: this result overrides field(s) marked as measured.",
+      thAutoTrimField: "Design Lever",
+      thAutoTrimDelta: "Delta %",
+      thAutoTrimProv: "Provenance",
+      autoTrimFooterHint: "Cancel leaves spec and YAML untouched; Apply updates in-memory spec and re-solves.",
+      autoTrimEmptyDiff: "No lever changes proposed (already feasible or no valid improvement found).",
+      autoTrimBottleneckTitle: "INFEASIBLE Bottleneck Attribution & Unlock Guidance (Top-3)",
+      autoTrimRunning: "Running L2 Auto-Trim...",
+      autoTrimApplied: "Applied Auto-Trim spec and re-solved",
+      autoTrimFail: (err) => `Auto-Trim failed: ${err}`,
       sidebarTitle: "Quick Parameters",
       grpQuick: "Quick Tune",
       grpAirfoil: "Airfoil & Aero Coeffs",
@@ -579,7 +603,7 @@
     matrixData: null,
     highlightThreshold: null,
     bibExpanded: true,
-    version: "0.1.0",
+    version: "1.2.0",
     presets: { airfoils: [], batteries: [], rigid_skins: [] },
     pendingAirfoilPresetId: null,
     pendingBatteryPresetId: null,
@@ -587,6 +611,8 @@
     pendingModalAirfoilPresetId: null,
     pendingModalBatteryPresetId: null,
     pendingModalRigidSkinPresetId: null,
+    pendingAutoTrimResult: null,
+    autoTrimInFlight: false,
   };
 
   function t(key) {
@@ -641,7 +667,7 @@
     let estTotal = 0;
     let effTotal = 0;
     let moment = 0;
-    const weights = { measured: 0, simulated: 0, literature: 0, assumed: 0 };
+    const weights = { measured: 0, simulated: 0, "auto-sized": 0, literature: 0, assumed: 0 };
     items.forEach((it) => {
       const est = Number(it.est_mass_kg) || 0;
       const m =
@@ -2035,7 +2061,15 @@
     if (totalB > 0) {
       segs = Object.entries(tb).map(([k, v]) => {
         const pct = ((Number(v) || 0) / totalB) * 100;
-        const col = k.includes("meas") ? cssVar("--status-ok") : k.includes("sim") ? cssVar("--status-info") : k.includes("lit") ? cssVar("--status-warn") : cssVar("--status-danger");
+        const col = k.includes("meas")
+          ? cssVar("--status-ok")
+          : k.includes("sim")
+            ? cssVar("--status-info")
+            : k.includes("auto")
+              ? cssVar("--accent-primary")
+              : k.includes("lit")
+                ? cssVar("--status-warn")
+                : cssVar("--status-danger");
         return { label: k, pct, color: col };
       });
     } else {
@@ -2043,6 +2077,7 @@
       segs = [
         { label: "Measured (0.0)", pct: (bomSum.weights.measured / tot) * 100, color: cssVar("--status-ok") },
         { label: "Simulated (0.5)", pct: (bomSum.weights.simulated / tot) * 100, color: cssVar("--status-info") },
+        { label: "Auto-Sized (0.75)", pct: ((bomSum.weights["auto-sized"] || 0) / tot) * 100, color: cssVar("--accent-primary") },
         { label: "Literature (0.8)", pct: (bomSum.weights.literature / tot) * 100, color: cssVar("--status-warn") },
         { label: "Assumed (1.0)", pct: (bomSum.weights.assumed / tot) * 100, color: cssVar("--status-danger") },
       ];
@@ -2215,7 +2250,7 @@
           <td><input type="number" step="0.01" style="width:78px;" placeholder="—" value="${escapeHtml(it.measured_mass_kg ?? "")}" data-f="measured_mass_kg" /></td>
           <td><input type="number" step="0.01" style="width:78px;" value="${escapeHtml(it.x_arm_m)}" data-f="x_arm_m" /></td>
           <td><select style="width:105px;" data-f="provenance">
-            ${["measured", "simulated", "literature", "assumed"].map((pv) => `<option value="${pv}" ${it.provenance === pv ? "selected" : ""}>${pv}</option>`).join("")}
+            ${["measured", "simulated", "auto-sized", "literature", "assumed"].map((pv) => `<option value="${pv}" ${it.provenance === pv ? "selected" : ""}>${pv}</option>`).join("")}
           </select></td>
           <td><button type="button" class="ghost" data-del="${idx}" title="Delete">✕</button></td>
         `;
@@ -2461,6 +2496,184 @@
     refreshPresetDiffPreview("airfoil", "sidebar");
     refreshPresetDiffPreview("battery", "sidebar");
     refreshPresetDiffPreview("rigid_skin", "sidebar");
+
+    const prov = (state.spec && state.spec.provenance) || {};
+    document.querySelectorAll("[data-autosized-for]").forEach((badge) => {
+      const p = badge.dataset.autosizedFor;
+      badge.hidden = prov[p] !== "auto-sized";
+    });
+    const autoSizedFields = Object.entries(prov)
+      .filter(([, tier]) => tier === "auto-sized")
+      .map(([p]) => p);
+    const summaryBadge = el("autoSizedBadge");
+    if (summaryBadge) {
+      if (autoSizedFields.length > 0) {
+        summaryBadge.textContent = `auto-sized: ${autoSizedFields.join(", ")}`;
+        summaryBadge.hidden = false;
+      } else {
+        summaryBadge.textContent = "";
+        summaryBadge.hidden = true;
+      }
+    }
+  }
+
+  function closeAutoTrimModal() {
+    const dlg = el("autoTrimModal");
+    state.pendingAutoTrimResult = null;
+    if (dlg && dlg.open) {
+      dlg.close("cancel");
+    }
+    if (dlg) dlg.returnValue = "";
+  }
+
+  function openAutoTrimModal(res) {
+    const dlg = el("autoTrimModal");
+    if (!dlg) return;
+    state.pendingAutoTrimResult = res;
+
+    const statusBadge = el("autoTrimStatusBadge");
+    const statusCls =
+      res.status === "exact" ? "ok" : res.status === "approximate" ? "warn" : "danger";
+    statusBadge.className = `badge ${statusCls}`;
+    statusBadge.textContent = `${res.status} · ${res.reason_code}`;
+
+    const evalsTxt = Number.isFinite(Number(res.evals_used)) ? String(res.evals_used) : "0";
+    const elapsedTxt = fmtNum(res.elapsed_s, 3, "0.000");
+    el("autoTrimMetaText").textContent =
+      `evals=${evalsTxt} · elapsed=${elapsedTxt} s · ${res.message || ""}`;
+
+    const diffs = Array.isArray(res.diffs) ? res.diffs : [];
+    const anyMeasured = diffs.some((d) => Boolean(d.overrode_measured));
+    el("autoTrimMeasuredWarn").hidden = !anyMeasured;
+
+    const tbody = el("autoTrimDiffBody");
+    if (diffs.length > 0) {
+      tbody.innerHTML = diffs
+        .map((d) => {
+          const unitTxt = d.unit && d.unit !== "-" ? ` ${escapeHtml(d.unit)}` : "";
+          const dp = Number(d.delta_pct);
+          const dpTxt = Number.isFinite(dp) ? `${dp >= 0 ? "+" : ""}${dp.toFixed(2)}%` : "0.00%";
+          const measTag = d.overrode_measured
+            ? ' <span class="badge warn">measured override</span>'
+            : "";
+          return `<tr>
+            <td class="mono">${escapeHtml(d.field)}${measTag}</td>
+            <td class="mono num">${escapeHtml(fmtNum(d.before, 5))}${unitTxt}</td>
+            <td class="mono num diff-changed">${escapeHtml(fmtNum(d.after, 5))}${unitTxt}</td>
+            <td class="mono num ${Math.abs(dp) > 1e-6 ? "diff-changed" : ""}">${escapeHtml(dpTxt)}</td>
+            <td><span class="badge info autosized-pill">auto-sized</span></td>
+          </tr>`;
+        })
+        .join("");
+    } else {
+      tbody.innerHTML = `<tr><td colspan="5" class="panel-sub">${escapeHtml(t("autoTrimEmptyDiff"))}</td></tr>`;
+    }
+
+    const bnBox = el("autoTrimBottlenecks");
+    const bottlenecks = Array.isArray(res.bottlenecks) ? res.bottlenecks : [];
+    if (bottlenecks.length > 0) {
+      bnBox.innerHTML =
+        `<div class="autotrim-bottlenecks-title">${escapeHtml(t("autoTrimBottleneckTitle"))}</div>` +
+        bottlenecks
+          .slice(0, 3)
+          .map((bn) => {
+            const pair = bn.redline_b
+              ? `${escapeHtml(bn.redline_a)} ↔ ${escapeHtml(bn.redline_b)}`
+              : escapeHtml(bn.redline_a);
+            const levers = (bn.conflicting_levers || []).join(", ") || "—";
+            return `<div class="autotrim-bottleneck-item">
+              <div class="autotrim-bottleneck-head">
+                <strong class="mono">${pair}</strong>
+                <span class="badge warn num">severity ${escapeHtml(fmtNum(bn.severity, 3))}</span>
+              </div>
+              <div class="mono" style="font-size:11px; color:var(--text-muted);">levers: ${escapeHtml(levers)}</div>
+              <p class="autotrim-bottleneck-guidance">${escapeHtml(bn.unlock_guidance)}</p>
+            </div>`;
+          })
+          .join("");
+      bnBox.hidden = false;
+    } else {
+      bnBox.innerHTML = "";
+      bnBox.hidden = true;
+    }
+
+    const applyBtn = el("autoTrimApplyBtn");
+    applyBtn.disabled = res.status === "solver_diverged" || diffs.length === 0;
+    if (!dlg.open) {
+      dlg.showModal();
+    }
+  }
+
+  async function runAutoTrim() {
+    if (!state.spec || state.autoTrimInFlight) return;
+    const btn = el("autoTrimBtn");
+    state.autoTrimInFlight = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+    }
+    setStatus(t("autoTrimRunning"), false);
+    try {
+      const res = await apiJson("/api/autotrim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ spec: state.spec, caliber: getSingleCaliber() }),
+      });
+      openAutoTrimModal(res);
+      setStatus(`${res.status} (${res.reason_code}) — ${res.message || ""}`, false);
+    } catch (err) {
+      setStatus(t("autoTrimFail")(err.message), true);
+      toast(t("autoTrimFail")(err.message), "danger");
+    } finally {
+      state.autoTrimInFlight = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+      }
+    }
+  }
+
+  async function applyAutoTrimResult() {
+    const res = state.pendingAutoTrimResult;
+    if (
+      !res ||
+      !res.spec ||
+      res.status === "solver_diverged" ||
+      !Array.isArray(res.diffs) ||
+      res.diffs.length === 0
+    ) {
+      return;
+    }
+    const prevSchemaVersion = state.spec?.schema_version;
+    const prevExtensions = state.spec?.extensions ? cloneDeep(state.spec.extensions) : undefined;
+    const nextSpec = cloneDeep(res.spec);
+    if (!nextSpec.schema_version && prevSchemaVersion) {
+      nextSpec.schema_version = prevSchemaVersion;
+    }
+    if (
+      prevExtensions &&
+      Object.keys(prevExtensions).length > 0 &&
+      (!nextSpec.extensions || Object.keys(nextSpec.extensions).length === 0)
+    ) {
+      nextSpec.extensions = prevExtensions;
+    }
+
+    state.spec = nextSpec;
+    state.pendingAutoTrimResult = null;
+    const dlg = el("autoTrimModal");
+    if (dlg && dlg.open) {
+      dlg.close("apply");
+    }
+    if (dlg) dlg.returnValue = "";
+
+    syncSidebarFromSpec();
+    try {
+      await runSolve();
+      toast(t("autoTrimApplied"), "ok");
+    } catch (err) {
+      setStatus(t("statusSolveFail")(err.message), true);
+      toast(err.message, "danger");
+    }
   }
 
   async function refreshGate3() {
@@ -2799,6 +3012,27 @@
       });
     });
 
+    el("autoTrimBtn")?.addEventListener("click", () => {
+      runAutoTrim();
+    });
+
+    const autoTrimDlg = el("autoTrimModal");
+    if (autoTrimDlg) {
+      autoTrimDlg.addEventListener("cancel", () => {
+        state.pendingAutoTrimResult = null;
+        autoTrimDlg.returnValue = "";
+      });
+      autoTrimDlg.addEventListener("close", () => {
+        state.pendingAutoTrimResult = null;
+        autoTrimDlg.returnValue = "";
+      });
+    }
+    el("closeAutoTrimModalBtn")?.addEventListener("click", closeAutoTrimModal);
+    el("autoTrimCancelBtn")?.addEventListener("click", closeAutoTrimModal);
+    el("autoTrimApplyBtn")?.addEventListener("click", () => {
+      applyAutoTrimResult();
+    });
+
     el("configSelect").addEventListener("change", async () => {
       try {
         await loadSelectedConfig(el("configSelect").value);
@@ -3092,7 +3326,7 @@
     // Boot sequence
     try {
       const health = await apiJson("/api/health");
-      state.version = health.version || "0.1.0";
+      state.version = health.version || "1.2.0";
       const hb = el("healthBadge");
       hb.textContent = `OFFLINE v${state.version}`;
       hb.className = "badge ok";

@@ -13,9 +13,29 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-_SCAN_DIRS = ("src", "tests")
-_SCAN_ROOT_FILES = ("README.md", "AGY_IMPLEMENTATION_PLAN.md", "pyproject.toml", "LICENSE")
-_TEXT_EXTS = {".py", ".yaml", ".yml", ".json", ".csv", ".md", ".toml", ".html", ".js", ".css", ".txt"}
+_SCAN_DIRS = ("src", "tests", ".agents")
+_SCAN_ROOT_FILES = (
+    "README.md",
+    "AGY_IMPLEMENTATION_PLAN.md",
+    "AGENTS.md",
+    "launch_workbench.sh",
+    "pyproject.toml",
+    "LICENSE",
+)
+_TEXT_EXTS = {
+    ".py",
+    ".yaml",
+    ".yml",
+    ".json",
+    ".csv",
+    ".md",
+    ".toml",
+    ".html",
+    ".js",
+    ".css",
+    ".txt",
+    ".sh",
+}
 
 
 def _pip_licenses_exe() -> Path:

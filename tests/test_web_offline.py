@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -23,7 +24,91 @@ import pytest
 import uvicorn
 import yaml
 
-EDGE_EXE = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+_KNOWN_BROWSER_PATHS: tuple[str, ...] = (
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+)
+
+_BROWSER_BINARIES: tuple[str, ...] = (
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "chromium-browser",
+    "microsoft-edge",
+    "microsoft-edge-stable",
+    "msedge",
+)
+
+
+def _find_headless_browser() -> Path | None:
+    """Locate Edge/Chrome/Chromium for headless CDP tests across Windows, macOS, and Linux."""
+    override = os.environ.get("VORTRA_TEST_BROWSER", "").strip()
+    if override:
+        cand = Path(override)
+        if cand.is_file():
+            return cand
+        resolved = shutil.which(override)
+        if resolved:
+            return Path(resolved)
+        return None
+
+    for raw in _KNOWN_BROWSER_PATHS:
+        cand = Path(raw)
+        if cand.is_file():
+            return cand
+
+    for name in _BROWSER_BINARIES:
+        resolved = shutil.which(name)
+        if resolved:
+            return Path(resolved)
+
+    for root in (Path("/opt/ms-playwright"), Path.home() / ".cache" / "ms-playwright"):
+        if not root.is_dir():
+            continue
+        for match in sorted(root.glob("chromium-*/chrome-linux*/chrome"), reverse=True):
+            if match.is_file():
+                return match
+
+    return None
+
+
+def _require_headless_browser() -> Path:
+    """Return a headless Chromium-based browser path; fail in CI (VORTRA_CI=1) or skip locally."""
+    browser = _find_headless_browser()
+    if browser is not None:
+        return browser
+    msg = (
+        "No Chromium/Chrome/Edge browser found for headless CDP test "
+        "(set VORTRA_TEST_BROWSER to override)."
+    )
+    if os.environ.get("VORTRA_CI") == "1":
+        pytest.fail(msg)
+    pytest.skip(msg)
+
+
+def _headless_browser_args(browser_exe: Path, user_data_dir: str, cdp_port: int) -> list[str]:
+    """Build cross-platform headless CDP launch args with external DNS blocked."""
+    args = [
+        str(browser_exe),
+        "--headless=new",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        f"--user-data-dir={user_data_dir}",
+        f"--remote-debugging-port={cdp_port}",
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+    ]
+    if sys.platform.startswith("linux"):
+        args.extend(["--no-sandbox", "--disable-dev-shm-usage"])
+    args.append("about:blank")
+    return args
+
+
+EDGE_EXE = _find_headless_browser() or Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
 WEB_STATIC_DIR = Path(__file__).resolve().parent.parent / "src" / "vortra_core" / "web" / "static"
 
 
@@ -256,9 +341,9 @@ def test_live_workbench_api_endpoints_and_5_exports(tmp_path: Path) -> None:
         thread.join(timeout=5.0)
 
 
-@pytest.mark.skipif(not EDGE_EXE.exists(), reason="Local msedge.exe not available for headless test")
 def test_headless_edge_network_blocked_mc_and_exports(tmp_path: Path) -> None:
     """Gate D: launch headless Edge with all external hosts blocked, run 5,000 MC + 5 exports."""
+    browser_exe = _require_headless_browser()
     base_url, server, thread = _start_live_server(tmp_path)
     cdp_port = _free_port()
     edge_proc: subprocess.Popen[str] | None = None
@@ -267,17 +352,7 @@ def test_headless_edge_network_blocked_mc_and_exports(tmp_path: Path) -> None:
     with tempfile.TemporaryDirectory() as user_data_dir:
         try:
             edge_proc = subprocess.Popen(
-                [
-                    str(EDGE_EXE),
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    f"--user-data-dir={user_data_dir}",
-                    f"--remote-debugging-port={cdp_port}",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                    "about:blank",
-                ],
+                _headless_browser_args(browser_exe, user_data_dir, cdp_port),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -425,9 +500,9 @@ def test_api_presets_offline_airfoils_and_batteries(tmp_path: Path) -> None:
         thread.join(timeout=5.0)
 
 
-@pytest.mark.skipif(not EDGE_EXE.exists(), reason="Local msedge.exe not available for headless test")
 def test_t_web_rt_presets_zero_json_pareto_diff_and_html_parity(tmp_path: Path) -> None:
     """T-WEB-RT: Zero-JSON unit edit, preset diff->apply isolation, Pareto diff table, YAML RT <1e-9, HTML parity."""
+    browser_exe = _require_headless_browser()
     base_url, server, thread = _start_live_server(tmp_path)
     cdp_port = _free_port()
     edge_proc: subprocess.Popen[str] | None = None
@@ -436,17 +511,7 @@ def test_t_web_rt_presets_zero_json_pareto_diff_and_html_parity(tmp_path: Path) 
     with tempfile.TemporaryDirectory() as user_data_dir:
         try:
             edge_proc = subprocess.Popen(
-                [
-                    str(EDGE_EXE),
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    f"--user-data-dir={user_data_dir}",
-                    f"--remote-debugging-port={cdp_port}",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                    "about:blank",
-                ],
+                _headless_browser_args(browser_exe, user_data_dir, cdp_port),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -696,11 +761,12 @@ def test_t_web_rt_presets_zero_json_pareto_diff_and_html_parity(tmp_path: Path) 
             thread.join(timeout=5.0)
 
 
-@pytest.mark.skipif(not EDGE_EXE.exists(), reason="Local msedge.exe not available for headless test")
 def test_t_unfly_01_web_ui_and_html_export_zero_nan(tmp_path: Path) -> None:
     """T-UNFLY-01 (Web UI + HTML): 0 NaN SVG/Canvas coords, 0 console/page errors, 0 external requests."""
     from test_stress_fuzz import build_unflyable_valid_spec
     from vortra_core.web.app import create_app
+
+    browser_exe = _require_headless_browser()
 
     unfly_spec = build_unflyable_valid_spec()
     unfly_spec.to_yaml(tmp_path / "configs" / "unflyable.yaml")
@@ -729,17 +795,7 @@ def test_t_unfly_01_web_ui_and_html_export_zero_nan(tmp_path: Path) -> None:
     with tempfile.TemporaryDirectory() as user_data_dir:
         try:
             edge_proc = subprocess.Popen(
-                [
-                    str(EDGE_EXE),
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    f"--user-data-dir={user_data_dir}",
-                    f"--remote-debugging-port={cdp_port}",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                    "about:blank",
-                ],
+                _headless_browser_args(browser_exe, user_data_dir, cdp_port),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -868,9 +924,9 @@ def test_api_presets_includes_rigid_skins(tmp_path: Path) -> None:
         thread.join(timeout=5.0)
 
 
-@pytest.mark.skipif(not EDGE_EXE.exists(), reason="Local msedge.exe not available for headless test")
 def test_headless_edge_v11_topology_controls_presets_svg_and_html_parity(tmp_path: Path) -> None:
     """v1.1 Web UI: topology selects, nullable y_boom_m, rigid_skin preset diff, N/A badges, SVG & HTML parity."""
+    browser_exe = _require_headless_browser()
     base_url, server, thread = _start_live_server(tmp_path)
     cdp_port = _free_port()
     edge_proc: subprocess.Popen[str] | None = None
@@ -879,17 +935,7 @@ def test_headless_edge_v11_topology_controls_presets_svg_and_html_parity(tmp_pat
     with tempfile.TemporaryDirectory() as user_data_dir:
         try:
             edge_proc = subprocess.Popen(
-                [
-                    str(EDGE_EXE),
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    f"--user-data-dir={user_data_dir}",
-                    f"--remote-debugging-port={cdp_port}",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                    "about:blank",
-                ],
+                _headless_browser_args(browser_exe, user_data_dir, cdp_port),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -1329,10 +1375,11 @@ def test_t_web_02_autotrim_concurrent_409_conflict(
         thread.join(timeout=5.0)
 
 
-@pytest.mark.skipif(not EDGE_EXE.exists(), reason="Local msedge.exe not available for headless test")
 def test_t_web_01_headless_edge_autotrim_diff_modal_cancel_apply_and_badges(tmp_path: Path) -> None:
     """T-WEB-01: Headless Edge real-engine Auto-Trim diff modal (Cancel vs Apply, badges, extensions, reset)."""
     from vortra_core.web.app import build_generic_sample_spec, create_app
+
+    browser_exe = _require_headless_browser()
 
     spec = build_generic_sample_spec()
     degraded = spec.model_copy(
@@ -1371,17 +1418,7 @@ def test_t_web_01_headless_edge_autotrim_diff_modal_cancel_apply_and_badges(tmp_
     with tempfile.TemporaryDirectory() as user_data_dir:
         try:
             edge_proc = subprocess.Popen(
-                [
-                    str(EDGE_EXE),
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    f"--user-data-dir={user_data_dir}",
-                    f"--remote-debugging-port={cdp_port}",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                    "about:blank",
-                ],
+                _headless_browser_args(browser_exe, user_data_dir, cdp_port),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -1566,10 +1603,11 @@ def test_t_web_01_headless_edge_autotrim_diff_modal_cancel_apply_and_badges(tmp_
             thread.join(timeout=5.0)
 
 
-@pytest.mark.skipif(not EDGE_EXE.exists(), reason="Local msedge.exe not available for headless test")
 def test_web_autotrim_modal_locks_and_measured_override(tmp_path: Path) -> None:
     """Modal exposes 6 lever locks + allow_override_measured + in-place rerun with Cancel/Apply safety."""
     from vortra_core.web.app import build_generic_sample_spec, create_app
+
+    browser_exe = _require_headless_browser()
 
     base = build_generic_sample_spec()
     # Force V_s stall speed violation where span_m is marked measured and required for exact recovery
@@ -1629,17 +1667,7 @@ def test_web_autotrim_modal_locks_and_measured_override(tmp_path: Path) -> None:
     with tempfile.TemporaryDirectory() as user_data_dir:
         try:
             edge_proc = subprocess.Popen(
-                [
-                    str(EDGE_EXE),
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    f"--user-data-dir={user_data_dir}",
-                    f"--remote-debugging-port={cdp_port}",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                    "about:blank",
-                ],
+                _headless_browser_args(browser_exe, user_data_dir, cdp_port),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -1848,6 +1876,20 @@ def test_web_autotrim_modal_locks_and_measured_override(tmp_path: Path) -> None:
                 edge_proc.wait(timeout=5)
             server.should_exit = True
             thread.join(timeout=5.0)
+
+
+def test_require_headless_browser_ci_fail_vs_local_skip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_require_headless_browser fails loudly when VORTRA_CI=1 and skips gracefully locally."""
+    monkeypatch.setattr(sys.modules[__name__], "_find_headless_browser", lambda: None)
+
+    monkeypatch.setenv("VORTRA_CI", "1")
+    with pytest.raises(pytest.fail.Exception):
+        _require_headless_browser()
+
+    monkeypatch.delenv("VORTRA_CI", raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        _require_headless_browser()
+
 
 
 

@@ -309,7 +309,13 @@ def test_fix7_vn_envelope_vd_negative_load_factor() -> None:
 
 def test_fix8_html_escaping_in_export_html_and_web_workbench(tmp_path: Path) -> None:
     """Fix 8: export_html and web workbench escape dynamic HTML strings against XSS."""
-    from test_web_offline import EDGE_EXE, _free_port, _MiniCDPClient, _start_live_server
+    from test_web_offline import (
+        _free_port,
+        _headless_browser_args,
+        _MiniCDPClient,
+        _require_headless_browser,
+        _start_live_server,
+    )
     from vortra_core.bridges.export_html import export_html
     from vortra_core.schema.aircraft import AircraftSpec
 
@@ -327,8 +333,7 @@ def test_fix8_html_escaping_in_export_html_and_web_workbench(tmp_path: Path) -> 
     assert "function escapeHtml(" in app_js
     assert "escapeHtml(e.notes" in app_js
 
-    if not EDGE_EXE.exists():
-        return
+    browser_exe = _require_headless_browser()
 
     base_url, server, thread = _start_live_server(tmp_path)
     cdp_port = _free_port()
@@ -360,17 +365,7 @@ def test_fix8_html_escaping_in_export_html_and_web_workbench(tmp_path: Path) -> 
                 assert resp.status in (200, 201)
 
             edge_proc = subprocess.Popen(
-                [
-                    str(EDGE_EXE),
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    f"--user-data-dir={user_data_dir}",
-                    f"--remote-debugging-port={cdp_port}",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                    "about:blank",
-                ],
+                _headless_browser_args(browser_exe, user_data_dir, cdp_port),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 text=True,

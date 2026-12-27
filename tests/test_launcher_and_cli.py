@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -173,10 +175,14 @@ def test_export_html_bilingual_default_zhtw_and_en_and_xss() -> None:
 
 def test_headless_edge_config_switcher_and_bilingual_toggle(tmp_path: Path) -> None:
     """Headless Edge opens in zh-TW with default config, switches config, and toggles zh-TW/en."""
-    from test_web_offline import EDGE_EXE, _free_port, _MiniCDPClient
+    from test_web_offline import (
+        _free_port,
+        _headless_browser_args,
+        _MiniCDPClient,
+        _require_headless_browser,
+    )
 
-    if not EDGE_EXE.exists():
-        pytest.skip("Local msedge.exe not available for headless test")
+    browser_exe = _require_headless_browser()
 
     cfg_dir = tmp_path / "configs"
     _write_variant_yaml(cfg_dir / "alpha.yaml", "alpha", 1.8)
@@ -192,17 +198,7 @@ def test_headless_edge_config_switcher_and_bilingual_toggle(tmp_path: Path) -> N
     with tempfile.TemporaryDirectory() as user_data_dir:
         try:
             edge_proc = subprocess.Popen(
-                [
-                    str(EDGE_EXE),
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    f"--user-data-dir={user_data_dir}",
-                    f"--remote-debugging-port={cdp_port}",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                    "about:blank",
-                ],
+                _headless_browser_args(browser_exe, user_data_dir, cdp_port),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -425,5 +421,87 @@ def test_launch_workbench_bat_cmd_execution_no_syntax_error(tmp_path: Path) -> N
     assert "was unexpected at this time" not in combined, f"cmd.exe syntax error:\n{combined}"
     assert "此時不應有" not in combined, f"cmd.exe syntax error:\n{combined}"
     assert "[FAIL]" in combined and "vcore doctor" in combined, f"Expected doctor failure message:\n{combined}"
+
+
+def test_launch_workbench_sh_offline_flags_and_ip_hygiene() -> None:
+    """launch_workbench.sh uses UTF-8 LF without BOM, is executable on POSIX, keeps offline flags, and has 0 forbidden tokens."""
+    from test_compliance import _resolve_forbidden_tokens_file
+
+    repo_root = Path(__file__).resolve().parent.parent
+    sh_path = repo_root / "launch_workbench.sh"
+    assert sh_path.exists(), f"Missing {sh_path}"
+
+    raw_bytes = sh_path.read_bytes()
+    assert not raw_bytes.startswith(b"\xef\xbb\xbf"), "launch_workbench.sh must be UTF-8 without BOM"
+    assert b"\r\n" not in raw_bytes, "launch_workbench.sh must use LF line endings"
+    if os.name != "nt":
+        assert os.access(sh_path, os.X_OK), "launch_workbench.sh must be executable on POSIX"
+
+    txt = raw_bytes.decode("utf-8")
+    low = txt.lower()
+    for token in ("--no-sync", "--offline", "doctor", "serve", "--no-open"):
+        assert token in low, f"Missing '{token}' in launch_workbench.sh"
+
+    for label, needle in {
+        "private_data_repo": "-".join(("pair", "uav", "data")),
+        "local_drive_win": ":\\".join(("a", "gemini")),
+        "local_drive_posix": ":/".join(("a", "gemini")),
+        "hex_decoder": ".".join(("bytes", "fromhex")),
+    }.items():
+        assert needle not in low, f"launch_workbench.sh leaked [{label}]"
+
+    tokens_file = _resolve_forbidden_tokens_file()
+    if tokens_file is not None and tokens_file.exists():
+        raw_tokens = json.loads(tokens_file.read_text(encoding="utf-8"))
+        for label, tok in raw_tokens.items():
+            assert str(tok).lower() not in low, f"launch_workbench.sh matched forbidden token [{label}]"
+
+
+def test_launch_workbench_sh_syntax_help_and_doctor_failure(tmp_path: Path) -> None:
+    """launch_workbench.sh passes bash -n, prints --help with --no-open, and propagates doctor failure."""
+    bash_exe = shutil.which("bash")
+    if bash_exe is None:
+        pytest.skip("bash not available for launch_workbench.sh execution check")
+
+    repo_root = Path(__file__).resolve().parent.parent
+    sh_path = repo_root / "launch_workbench.sh"
+
+    proc_syntax = subprocess.run(
+        [bash_exe, "-n", str(sh_path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=10,
+        check=False,
+    )
+    assert proc_syntax.returncode == 0, f"bash -n failed:\n{proc_syntax.stderr}"
+
+    proc_help = subprocess.run(
+        [bash_exe, str(sh_path), "--help"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=10,
+        check=False,
+    )
+    assert proc_help.returncode == 0, f"--help failed:\n{proc_help.stdout}\n{proc_help.stderr}"
+    assert "--no-open" in proc_help.stdout
+
+    missing_dir = tmp_path / "nonexistent_data_dir"
+    proc_fail = subprocess.run(
+        [bash_exe, str(sh_path), str(missing_dir)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=20,
+        check=False,
+    )
+    combined = proc_fail.stdout + "\n" + proc_fail.stderr
+    assert proc_fail.returncode != 0, f"Expected non-zero exit when doctor fails, got 0:\n{combined}"
+    assert "[FAIL]" in combined and "vcore doctor" in combined, f"Expected doctor failure message:\n{combined}"
+
 
 

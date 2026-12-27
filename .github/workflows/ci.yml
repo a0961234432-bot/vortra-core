@@ -33,11 +33,18 @@ jobs:
       - name: Sync locked environment
         run: uv sync --locked --extra dev
 
+      - name: Preflight diagnostics (vcore doctor)
+        run: uv run --no-sync vcore doctor
+
       - name: Lint (ruff)
         run: uv run --no-sync ruff check src tests
 
       - name: JS syntax check
         run: node --check src/vortra_core/web/static/app.js
+
+      - name: Shell launcher syntax check
+        if: runner.os == 'Linux'
+        run: bash -n launch_workbench.sh
 
       - name: Tests & license compliance (pytest + pip-licenses)
         run: uv run --no-sync pytest -q

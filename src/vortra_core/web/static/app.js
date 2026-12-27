@@ -91,6 +91,12 @@
       autoTrimRunning: "執行 L2 Auto-Trim 最佳化中...",
       autoTrimApplied: "已套用 Auto-Trim 規格並完成求解",
       autoTrimFail: (err) => `Auto-Trim 失敗：${err}`,
+      autoTrimControlsTitle: "槓桿鎖定與實測保護（重新配平條件）",
+      autoTrimLockedHint: "勾選即鎖定；未允許覆寫時 measured 欄位自動受保護",
+      autoTrimAllowMeasured: "允許覆寫 measured 實測欄位",
+      btnAutoTrimRerun: "以新條件重新配平",
+      autoTrimAutoLocked: "自動鎖定",
+      autoTrimTaillessNa: "N/A (無尾)",
       sidebarTitle: "參數快速編輯",
       grpQuick: "常用調參 Quick Tune",
       grpAirfoil: "翼型與氣動係數 Airfoil",
@@ -257,6 +263,12 @@
       autoTrimRunning: "Running L2 Auto-Trim...",
       autoTrimApplied: "Applied Auto-Trim spec and re-solved",
       autoTrimFail: (err) => `Auto-Trim failed: ${err}`,
+      autoTrimControlsTitle: "Lever Locks & Measured Protection (Re-Trim Options)",
+      autoTrimLockedHint: "Checked levers stay fixed; measured fields stay auto-locked unless overridden",
+      autoTrimAllowMeasured: "Allow overriding measured fields",
+      btnAutoTrimRerun: "Re-Trim with Options",
+      autoTrimAutoLocked: "auto-locked",
+      autoTrimTaillessNa: "N/A (tailless)",
       sidebarTitle: "Quick Parameters",
       grpQuick: "Quick Tune",
       grpAirfoil: "Airfoil & Aero Coeffs",
@@ -613,6 +625,8 @@
     pendingModalRigidSkinPresetId: null,
     pendingAutoTrimResult: null,
     autoTrimInFlight: false,
+    autoTrimLockedVars: [],
+    autoTrimAllowMeasured: false,
   };
 
   function t(key) {
@@ -2517,9 +2531,85 @@
     }
   }
 
+  const AUTOTRIM_LEVERS = [
+    "wing.span_m",
+    "wing.aspect_ratio",
+    "wing.x_spar_m",
+    "tail.volume_h",
+    "structure.spar_od_m",
+    "structure.spar_thickness_m",
+  ];
+
+  function resetAutoTrimControls() {
+    state.autoTrimLockedVars = [];
+    state.autoTrimAllowMeasured = false;
+    const allowEl = el("autoTrimAllowMeasured");
+    if (allowEl) allowEl.checked = false;
+  }
+
+  function updateAutoTrimMeasuredBadges(spec) {
+    const prov = (spec && spec.provenance) || {};
+    const allowMeasured = Boolean(state.autoTrimAllowMeasured);
+    document.querySelectorAll("[data-autotrim-meas-badge]").forEach((badge) => {
+      const field = badge.dataset.autotrimMeasBadge;
+      const isMeasured = prov[field] === "measured";
+      if (!isMeasured) {
+        badge.hidden = true;
+        return;
+      }
+      badge.hidden = false;
+      badge.className = allowMeasured ? "badge info" : "badge warn";
+      badge.textContent = allowMeasured ? "measured" : `measured · ${t("autoTrimAutoLocked")}`;
+    });
+  }
+
+  function renderAutoTrimControls(spec) {
+    const box = el("autoTrimLeverLocks");
+    if (!box) return;
+    const allowEl = el("autoTrimAllowMeasured");
+    if (allowEl) allowEl.checked = Boolean(state.autoTrimAllowMeasured);
+
+    const isTailless = spec && spec.tail && spec.tail.tail_type === "tailless";
+    const lockedSet = new Set(state.autoTrimLockedVars || []);
+    const prov = (spec && spec.provenance) || {};
+
+    box.innerHTML = AUTOTRIM_LEVERS.map((field) => {
+      const isNa = isTailless && field === "tail.volume_h";
+      const isMeasured = prov[field] === "measured";
+      const checked = !isNa && lockedSet.has(field) ? " checked" : "";
+      const disabled = isNa ? " disabled" : "";
+      const naPill = isNa
+        ? `<span class="badge info">${escapeHtml(t("autoTrimTaillessNa"))}</span>`
+        : "";
+      const measText = state.autoTrimAllowMeasured
+        ? "measured"
+        : `measured · ${t("autoTrimAutoLocked")}`;
+      const measCls = state.autoTrimAllowMeasured ? "info" : "warn";
+      const measPill = isMeasured
+        ? `<span class="badge ${measCls}" data-autotrim-meas-badge="${escapeHtml(field)}">${escapeHtml(measText)}</span>`
+        : `<span class="badge warn" data-autotrim-meas-badge="${escapeHtml(field)}" hidden></span>`;
+      return `<label class="autotrim-lock-item${isNa ? " is-disabled" : ""}">
+        <input type="checkbox" data-autotrim-lock="${escapeHtml(field)}"${checked}${disabled} />
+        <span class="mono autotrim-lock-label">${escapeHtml(field)}</span>
+        ${naPill}${measPill}
+      </label>`;
+    }).join("");
+
+    box.querySelectorAll("[data-autotrim-lock]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const nextLocked = [];
+        box.querySelectorAll("[data-autotrim-lock]").forEach((inp) => {
+          if (!inp.disabled && inp.checked) nextLocked.push(inp.dataset.autotrimLock);
+        });
+        state.autoTrimLockedVars = nextLocked;
+      });
+    });
+  }
+
   function closeAutoTrimModal() {
     const dlg = el("autoTrimModal");
     state.pendingAutoTrimResult = null;
+    resetAutoTrimControls();
     if (dlg && dlg.open) {
       dlg.close("cancel");
     }
@@ -2530,6 +2620,7 @@
     const dlg = el("autoTrimModal");
     if (!dlg) return;
     state.pendingAutoTrimResult = res;
+    renderAutoTrimControls(state.spec);
 
     const statusBadge = el("autoTrimStatusBadge");
     const statusCls =
@@ -2586,7 +2677,7 @@
                 <strong class="mono">${pair}</strong>
                 <span class="badge warn num">severity ${escapeHtml(fmtNum(bn.severity, 3))}</span>
               </div>
-              <div class="mono" style="font-size:11px; color:var(--text-muted);">levers: ${escapeHtml(levers)}</div>
+              <div class="mono autotrim-bottleneck-levers">levers: ${escapeHtml(levers)}</div>
               <p class="autotrim-bottleneck-guidance">${escapeHtml(bn.unlock_guidance)}</p>
             </div>`;
           })
@@ -2604,31 +2695,64 @@
     }
   }
 
-  async function runAutoTrim() {
+  async function runAutoTrim(options = {}) {
     if (!state.spec || state.autoTrimInFlight) return;
+    if (options.resetControls) {
+      resetAutoTrimControls();
+    }
+    const lockedVars = Array.isArray(options.locked_vars)
+      ? options.locked_vars
+      : [];
+    const allowOverrideMeasured = Boolean(options.allow_override_measured);
+
     const btn = el("autoTrimBtn");
+    const rerunBtn = el("autoTrimRerunBtn");
+    const applyBtn = el("autoTrimApplyBtn");
     state.autoTrimInFlight = true;
     if (btn) {
       btn.disabled = true;
       btn.setAttribute("aria-busy", "true");
+    }
+    if (rerunBtn) {
+      rerunBtn.disabled = true;
+      rerunBtn.setAttribute("aria-busy", "true");
+    }
+    if (applyBtn && options.fromModal) {
+      applyBtn.disabled = true;
     }
     setStatus(t("autoTrimRunning"), false);
     try {
       const res = await apiJson("/api/autotrim", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spec: state.spec, caliber: getSingleCaliber() }),
+        body: JSON.stringify({
+          spec: state.spec,
+          caliber: getSingleCaliber(),
+          locked_vars: lockedVars,
+          allow_override_measured: allowOverrideMeasured,
+        }),
       });
       openAutoTrimModal(res);
       setStatus(`${res.status} (${res.reason_code}) — ${res.message || ""}`, false);
     } catch (err) {
       setStatus(t("autoTrimFail")(err.message), true);
       toast(t("autoTrimFail")(err.message), "danger");
+      if (options.fromModal && applyBtn && state.pendingAutoTrimResult) {
+        const prevDiffs = Array.isArray(state.pendingAutoTrimResult.diffs)
+          ? state.pendingAutoTrimResult.diffs
+          : [];
+        applyBtn.disabled =
+          state.pendingAutoTrimResult.status === "solver_diverged" || prevDiffs.length === 0;
+      }
     } finally {
       state.autoTrimInFlight = false;
       if (btn) {
         btn.disabled = false;
         btn.removeAttribute("aria-busy");
+      }
+      if (rerunBtn) {
+        rerunBtn.disabled = false;
+        rerunBtn.removeAttribute("aria-busy");
       }
     }
   }
@@ -2660,6 +2784,7 @@
 
     state.spec = nextSpec;
     state.pendingAutoTrimResult = null;
+    resetAutoTrimControls();
     const dlg = el("autoTrimModal");
     if (dlg && dlg.open) {
       dlg.close("apply");
@@ -2877,6 +3002,7 @@
     state.pendingAirfoilPresetId = null;
     state.pendingBatteryPresetId = null;
     state.pendingRigidSkinPresetId = null;
+    resetAutoTrimControls();
     if (el("airfoilPresetSelect")) el("airfoilPresetSelect").value = "";
     if (el("batteryPresetSelect")) el("batteryPresetSelect").value = "";
     if (el("rigidSkinPresetSelect")) el("rigidSkinPresetSelect").value = "";
@@ -2894,6 +3020,7 @@
     state.pendingAirfoilPresetId = null;
     state.pendingBatteryPresetId = null;
     state.pendingRigidSkinPresetId = null;
+    resetAutoTrimControls();
     if (el("airfoilPresetSelect")) el("airfoilPresetSelect").value = "";
     if (el("batteryPresetSelect")) el("batteryPresetSelect").value = "";
     if (el("rigidSkinPresetSelect")) el("rigidSkinPresetSelect").value = "";
@@ -2944,6 +3071,9 @@
     if (el("fullSpecModal")?.classList.contains("open")) {
       renderModalTabs();
       renderModalBody();
+    }
+    if (el("autoTrimModal")?.open) {
+      renderAutoTrimControls(state.spec);
     }
 
     const bundle = getActiveBundle(state.solveData);
@@ -3013,17 +3143,42 @@
     });
 
     el("autoTrimBtn")?.addEventListener("click", () => {
-      runAutoTrim();
+      runAutoTrim({ locked_vars: [], allow_override_measured: false, resetControls: true });
+    });
+
+    el("autoTrimAllowMeasured")?.addEventListener("change", (ev) => {
+      state.autoTrimAllowMeasured = Boolean(ev.target.checked);
+      updateAutoTrimMeasuredBadges(state.spec);
+    });
+
+    el("autoTrimRerunBtn")?.addEventListener("click", () => {
+      const box = el("autoTrimLeverLocks");
+      const lockedVars = [];
+      if (box) {
+        box.querySelectorAll("[data-autotrim-lock]").forEach((inp) => {
+          if (!inp.disabled && inp.checked) lockedVars.push(inp.dataset.autotrimLock);
+        });
+      }
+      state.autoTrimLockedVars = lockedVars;
+      const allowMeasured = Boolean(el("autoTrimAllowMeasured")?.checked);
+      state.autoTrimAllowMeasured = allowMeasured;
+      runAutoTrim({
+        locked_vars: lockedVars,
+        allow_override_measured: allowMeasured,
+        fromModal: true,
+      });
     });
 
     const autoTrimDlg = el("autoTrimModal");
     if (autoTrimDlg) {
       autoTrimDlg.addEventListener("cancel", () => {
         state.pendingAutoTrimResult = null;
+        resetAutoTrimControls();
         autoTrimDlg.returnValue = "";
       });
       autoTrimDlg.addEventListener("close", () => {
         state.pendingAutoTrimResult = null;
+        resetAutoTrimControls();
         autoTrimDlg.returnValue = "";
       });
     }

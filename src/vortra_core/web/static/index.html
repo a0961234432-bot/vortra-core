@@ -688,6 +688,20 @@
     </div>
     <div class="modal-body autotrim-body">
       <div id="autoTrimMetaText" class="autotrim-meta mono num"></div>
+      <div id="autoTrimControls" class="autotrim-controls">
+        <div class="autotrim-controls-head">
+          <strong class="autotrim-controls-title" data-i18n="autoTrimControlsTitle">槓桿鎖定與實測保護（重新配平條件）</strong>
+          <span class="autotrim-controls-hint" data-i18n="autoTrimLockedHint">勾選即鎖定；未允許覆寫時 measured 欄位自動受保護</span>
+        </div>
+        <div id="autoTrimLeverLocks" class="autotrim-locks-grid" role="group" aria-label="Auto-Trim lever locks"></div>
+        <div class="autotrim-controls-actions">
+          <label class="autotrim-toggle" for="autoTrimAllowMeasured">
+            <input id="autoTrimAllowMeasured" type="checkbox" />
+            <span data-i18n="autoTrimAllowMeasured">允許覆寫 measured 實測欄位</span>
+          </label>
+          <button id="autoTrimRerunBtn" type="button" data-i18n="btnAutoTrimRerun">以新條件重新配平</button>
+        </div>
+      </div>
       <div id="autoTrimMeasuredWarn" class="preset-hint autotrim-warn" hidden>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M8 2.2L14 13H2L8 2.2zM8 6.5v3M8 11.3v.2" />

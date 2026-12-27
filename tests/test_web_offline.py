@@ -1552,4 +1552,288 @@ def test_t_web_01_headless_edge_autotrim_diff_modal_cancel_apply_and_badges(tmp_
             thread.join(timeout=5.0)
 
 
+@pytest.mark.skipif(not EDGE_EXE.exists(), reason="Local msedge.exe not available for headless test")
+def test_web_autotrim_modal_locks_and_measured_override(tmp_path: Path) -> None:
+    """Modal exposes 6 lever locks + allow_override_measured + in-place rerun with Cancel/Apply safety."""
+    from vortra_core.web.app import build_generic_sample_spec, create_app
+
+    base = build_generic_sample_spec()
+    # Force V_s stall speed violation where span_m is marked measured and required for exact recovery
+    spec = base.model_copy(
+        update={
+            "schema_version": "1.2",
+            "mission": base.mission.model_copy(
+                update={
+                    "v_stall_req_ms": 11.2,
+                    "oew_max_kg": 4.5,
+                    "mtow_limit_kg": 7.0,
+                }
+            ),
+            "wing": base.wing.model_copy(
+                update={
+                    "span_m": 1.60,
+                    "aspect_ratio": 5.5,
+                    "x_spar_m": 0.30,
+                }
+            ),
+            "structure": base.structure.model_copy(
+                update={
+                    "spar_od_m": 0.032,
+                    "spar_thickness_m": 0.0018,
+                    "boom_od_m": 0.036,
+                    "boom_thickness_m": 0.002,
+                }
+            ),
+            "battery": base.battery.model_copy(update={"capacity_ah": 10.0}),
+            "provenance": {"wing.span_m": "measured"},
+            "extensions": {"vortra_cad": {"fillet_mm": 2.0}},
+        }
+    )
+    spec.to_yaml(tmp_path / "configs" / "measured_lock_demo.yaml")
+
+    port = _free_port()
+    app = create_app(data_dir=tmp_path, default_config="measured_lock_demo.yaml", default_lang="zh-TW")
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/health", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.05)
+
+    cdp_port = _free_port()
+    edge_proc: subprocess.Popen[str] | None = None
+    cdp: _MiniCDPClient | None = None
+
+    with tempfile.TemporaryDirectory() as user_data_dir:
+        try:
+            edge_proc = subprocess.Popen(
+                [
+                    str(EDGE_EXE),
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    f"--user-data-dir={user_data_dir}",
+                    f"--remote-debugging-port={cdp_port}",
+                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                    "about:blank",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            ws_url = ""
+            dl = time.monotonic() + 10.0
+            while time.monotonic() < dl:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
+                        targets = json.loads(r.read().decode("utf-8"))
+                        pages = [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+                        if pages:
+                            ws_url = pages[0]["webSocketDebuggerUrl"]
+                            break
+                except Exception:
+                    time.sleep(0.1)
+            assert ws_url, "Headless Edge CDP target did not start"
+
+            cdp = _MiniCDPClient(ws_url)
+            cdp.call("Runtime.enable")
+            cdp.call("Log.enable")
+            cdp.call("Network.enable")
+            cdp.call("Page.enable")
+            cdp.call("Page.navigate", {"url": base_url})
+
+            def _eval(expr: str) -> Any:
+                res = cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+                return res.get("result", {}).get("value")
+
+            ready = False
+            for _ in range(100):
+                if _eval(
+                    "Boolean(document.querySelector('#autoTrimBtn')) && "
+                    "document.querySelector('#healthBadge')?.textContent?.includes('1.2.0') && "
+                    "Boolean(document.querySelector('#statusBanner')?.textContent?.includes('Solve complete') || "
+                    "document.querySelector('#statusBanner')?.textContent?.includes('求解完成'))"
+                ):
+                    ready = True
+                    break
+                time.sleep(0.1)
+            assert ready, "v1.2 Workbench UI failed to initialize"
+
+            _eval(
+                "(() => {"
+                " window.__capturedYamlText = null;"
+                " const origCreate = URL.createObjectURL.bind(URL);"
+                " URL.createObjectURL = (blob) => {"
+                "   if (blob && typeof blob.text === 'function') {"
+                "     blob.text().then(t => { window.__capturedYamlText = t; });"
+                "   }"
+                "   return origCreate(blob);"
+                " };"
+                "})()"
+            )
+
+            def _capture_ui_yaml() -> dict[str, Any]:
+                _eval("window.__capturedYamlText = null; document.querySelector('#yamlExportBtn').click()")
+                for _ in range(50):
+                    txt = _eval("window.__capturedYamlText")
+                    if txt:
+                        return yaml.safe_load(txt)
+                    time.sleep(0.05)
+                raise AssertionError("Timed out waiting for #yamlExportBtn YAML payload")
+
+            yaml_before = _capture_ui_yaml()
+
+            # 1. Default 1-click Auto-Trim keeps measured wing.span_m protected
+            _eval("document.querySelector('#autoTrimBtn').click()")
+            opened = False
+            for _ in range(150):
+                if _eval("Boolean(document.querySelector('#autoTrimModal')?.open)"):
+                    opened = True
+                    break
+                time.sleep(0.1)
+            assert opened, "Auto-Trim modal did not open"
+
+            assert _eval("document.querySelectorAll('[data-autotrim-lock]').length") == 6
+            assert _eval("Boolean(document.querySelector('#autoTrimAllowMeasured')?.checked)") is False
+            assert _eval("Boolean(document.querySelector('#autoTrimMeasuredWarn')?.hidden)") is True
+            fields_default = _eval(
+                "Array.from(document.querySelectorAll('#autoTrimDiffBody tr td:first-child'))"
+                ".map(td => td.textContent || '')"
+            )
+            assert all("wing.span_m" not in f for f in fields_default)
+
+            # 2. Lock structure.spar_od_m + allow override measured + re-trim in place
+            meta_before = _eval("document.querySelector('#autoTrimMetaText')?.textContent || ''")
+            _eval(
+                "(() => {"
+                " const lockOd = document.querySelector('[data-autotrim-lock=\"structure.spar_od_m\"]');"
+                " lockOd.checked = true;"
+                " lockOd.dispatchEvent(new Event('change', { bubbles: true }));"
+                " const allow = document.querySelector('#autoTrimAllowMeasured');"
+                " allow.checked = true;"
+                " allow.dispatchEvent(new Event('change', { bubbles: true }));"
+                " document.querySelector('#autoTrimRerunBtn').click();"
+                "})()"
+            )
+            rerun_done = False
+            for _ in range(150):
+                if _eval(
+                    "!document.querySelector('#autoTrimRerunBtn')?.disabled && "
+                    "document.querySelector('#autoTrimModal')?.open && "
+                    "(document.querySelector('#autoTrimMetaText')?.textContent || '') !== "
+                    + json.dumps(meta_before)
+                ):
+                    rerun_done = True
+                    break
+                time.sleep(0.1)
+            assert rerun_done, "In-place re-trim did not complete"
+
+            fields_rerun = _eval(
+                "Array.from(document.querySelectorAll('#autoTrimDiffBody tr td:first-child'))"
+                ".map(td => td.textContent || '')"
+            )
+            assert all("structure.spar_od_m" not in f for f in fields_rerun), (
+                f"Locked structure.spar_od_m should not change: {fields_rerun}"
+            )
+            assert any("wing.span_m" in f for f in fields_rerun), (
+                f"Expected measured wing.span_m override in rerun diffs: {fields_rerun}"
+            )
+            assert _eval("Boolean(document.querySelector('#autoTrimMeasuredWarn')?.hidden)") is False
+
+            # 3. Cancel leaves state.spec & exported YAML untouched
+            _eval("document.querySelector('#autoTrimCancelBtn').click()")
+            assert _eval("Boolean(document.querySelector('#autoTrimModal')?.open)") is False
+            yaml_after_cancel = _capture_ui_yaml()
+            assert yaml_after_cancel == yaml_before
+
+            # 4. Re-open, override measured + lock spar_od_m, re-trim, then Apply -> extensions preserved
+            _eval("document.querySelector('#autoTrimBtn').click()")
+            reopened = False
+            for _ in range(150):
+                if _eval("Boolean(document.querySelector('#autoTrimModal')?.open)"):
+                    reopened = True
+                    break
+                time.sleep(0.1)
+            assert reopened, "Auto-Trim modal did not reopen"
+            assert _eval("Boolean(document.querySelector('#autoTrimAllowMeasured')?.checked)") is False
+            assert _eval("Boolean(document.querySelector('[data-autotrim-lock=\"structure.spar_od_m\"]')?.checked)") is False
+
+            meta_reopen = _eval("document.querySelector('#autoTrimMetaText')?.textContent || ''")
+            _eval(
+                "(() => {"
+                " const lockOd = document.querySelector('[data-autotrim-lock=\"structure.spar_od_m\"]');"
+                " lockOd.checked = true;"
+                " lockOd.dispatchEvent(new Event('change', { bubbles: true }));"
+                " const allow = document.querySelector('#autoTrimAllowMeasured');"
+                " allow.checked = true;"
+                " allow.dispatchEvent(new Event('change', { bubbles: true }));"
+                " document.querySelector('#autoTrimRerunBtn').click();"
+                "})()"
+            )
+            rerun2_done = False
+            for _ in range(150):
+                if _eval(
+                    "!document.querySelector('#autoTrimRerunBtn')?.disabled && "
+                    "!document.querySelector('#autoTrimApplyBtn')?.disabled && "
+                    "(document.querySelector('#autoTrimMetaText')?.textContent || '') !== "
+                    + json.dumps(meta_reopen)
+                ):
+                    rerun2_done = True
+                    break
+                time.sleep(0.1)
+            assert rerun2_done, "Second in-place re-trim did not complete"
+
+            _eval("document.querySelector('#autoTrimApplyBtn').click()")
+            applied = False
+            for _ in range(100):
+                if _eval("!document.querySelector('#autoTrimModal')?.open"):
+                    applied = True
+                    break
+                time.sleep(0.1)
+            assert applied
+
+            yaml_after_apply = _capture_ui_yaml()
+            assert yaml_after_apply["extensions"] == {"vortra_cad": {"fillet_mm": 2.0}}
+            assert yaml_after_apply["wing"]["span_m"] != pytest.approx(yaml_before["wing"]["span_m"])
+            assert yaml_after_apply["structure"]["spar_od_m"] == pytest.approx(
+                yaml_before["structure"]["spar_od_m"]
+            )
+            assert yaml_after_apply["provenance"]["wing.span_m"] == "auto-sized"
+
+            cdp.drain_events(0.3)
+            console_errors = [
+                ev
+                for ev in cdp.events
+                if (ev.get("method") == "Runtime.consoleAPICalled" and ev.get("params", {}).get("type") == "error")
+                or ev.get("method") == "Runtime.exceptionThrown"
+            ]
+            network_errors = [ev for ev in cdp.events if ev.get("method") == "Network.loadingFailed"]
+            external_reqs = [
+                ev.get("params", {}).get("request", {}).get("url", "")
+                for ev in cdp.events
+                if ev.get("method") == "Network.requestWillBeSent"
+                and not ev.get("params", {}).get("request", {}).get("url", "").startswith((base_url, "data:"))
+            ]
+            assert not console_errors, f"Console errors: {console_errors}"
+            assert not network_errors, f"Network errors: {network_errors}"
+            assert not external_reqs, f"External requests: {external_reqs}"
+        finally:
+            if cdp is not None:
+                cdp.close()
+            if edge_proc is not None:
+                edge_proc.terminate()
+                edge_proc.wait(timeout=5)
+            server.should_exit = True
+            thread.join(timeout=5.0)
+
+
 

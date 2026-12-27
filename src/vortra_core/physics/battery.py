@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -124,6 +125,112 @@ def traub_coupled_stepping(
     rt_f = rt_b.reshape(-1).copy()
     dod_f = dod_b.reshape(-1).copy()
 
+    max_steps = int(np.ceil(86400.0 / dt_pos))
+
+    # Pure-Python IEEE-754 float64 fast-path for single-element evaluations
+    # (eliminates per-step NumPy dispatch overhead while keeping batch path identical).
+    if v0_f.size == 1:
+        v0_s = float(v0_f[0])
+        k1_s = float(k1_f[0])
+        vcut_s = float(vcut_f[0])
+        r_s = float(r_f[0])
+        p_s = float(p_f[0])
+        c_s = float(c_f[0])
+        n_s = float(n_f[0])
+        rt_s = float(rt_f[0])
+        dod_s = float(dod_f[0])
+
+        disc0 = v0_s * v0_s - 4.0 * r_s * p_s
+        if disc0 < 0.0:
+            if raise_on_collapse:
+                raise PhysicsDomainError(
+                    "Voltage collapse: V_ocv^2 < 4 * R_DCIR * P_req (no real current solution)"
+                )
+            if not allow_all_collapse:
+                raise PhysicsDomainError("100% of samples suffered initial voltage collapse")
+            i0_s = math.nan
+            t_end_s_val = math.nan
+            collapsed_s = True
+        else:
+            i0_s = (v0_s - math.sqrt(disc0)) / (2.0 * r_s)
+            collapsed_s = False
+            rt_pow_s = rt_s ** (1.0 - n_s)
+            c_pow_s = c_s**n_s
+            c0_s = (i0_s ** (1.0 - n_s)) * rt_pow_s * c_pow_s
+            c_rem_target_s = (1.0 - dod_s) * c0_s
+            c_j_s = c0_s
+            sum_ah_s = 0.0
+            v_term_prev_s = v0_s - i0_s * r_s
+            t_end_s_val = math.nan
+
+            if v_term_prev_s <= vcut_s or c_j_s <= c_rem_target_s:
+                t_end_s_val = 0.0
+            else:
+                two_r = 2.0 * r_s
+                one_minus_n = 1.0 - n_s
+                for step in range(max_steps):
+                    v_ocv = v0_s - k1_s * (c0_s - c_j_s)
+                    disc = v_ocv * v_ocv - 4.0 * r_s * p_s
+                    if disc < 0.0 or v_ocv <= 0.0:
+                        if raise_on_collapse:
+                            raise PhysicsDomainError(
+                                "Voltage collapse during Traub discharge stepping (V_ocv^2 < 4 * R * P)"
+                            )
+                        collapsed_s = True
+                        t_end_s_val = math.nan
+                        break
+
+                    i_next = (v_ocv - math.sqrt(disc)) / two_r
+                    v_term = v_ocv - i_next * r_s
+                    sum_ah_s += i_next * dt_h
+                    c_next = (i_next**one_minus_n) * rt_pow_s * c_pow_s - sum_ah_s
+
+                    if c_next <= c_rem_target_s:
+                        denom_dod = c_j_s - c_next
+                        frac = (
+                            min(1.0, max(0.0, (c_j_s - c_rem_target_s) / denom_dod))
+                            if abs(denom_dod) > 1e-15
+                            else 1.0
+                        )
+                        t_end_s_val = (step + frac) * dt_pos
+                        break
+
+                    if v_term <= vcut_s:
+                        denom_v = v_term_prev_s - v_term
+                        frac = (
+                            min(1.0, max(0.0, (v_term_prev_s - vcut_s) / denom_v))
+                            if abs(denom_v) > 1e-15
+                            else 1.0
+                        )
+                        t_end_s_val = (step + frac) * dt_pos
+                        break
+
+                    c_j_s = c_next
+                    v_term_prev_s = v_term
+
+            if collapsed_s and (raise_on_collapse or not allow_all_collapse):
+                raise PhysicsDomainError("100% of samples collapsed during Traub time-stepping")
+
+        warnings = check_equation_bounds(
+            "L1_BATT_TRAUB_STEPPING",
+            {"peukert_n": n_peuk, "dod": dod_arr},
+            subsystem="propulsion",
+        )
+        t_min_s = t_end_s_val / 60.0
+        if scalar:
+            return {
+                "t_real_min": float(t_min_s),
+                "i_initial_a": float(i0_s),
+                "voltage_collapse": bool(collapsed_s),
+                "warnings": warnings,
+            }
+        return {
+            "t_real_min": np.array([t_min_s], dtype=np.float64).reshape(shape),
+            "i_initial_a": np.array([i0_s], dtype=np.float64).reshape(shape),
+            "voltage_collapse": np.array([collapsed_s], dtype=bool).reshape(shape),
+            "warnings": warnings,
+        }
+
     # Eq. 21 + DCIR quadratic at t=0
     i0, coll0 = solve_dcir_current(v0_f, r_f, p_f, raise_on_collapse=raise_on_collapse)
     i0_arr = np.asarray(i0, dtype=np.float64)
@@ -146,7 +253,6 @@ def traub_coupled_stepping(
     t_end_s = np.where((~collapsed) & (~active), 0.0, t_end_s)
 
     # Cap max steps generously (e.g., 24 hours = 86400 s / dt_s)
-    max_steps = int(np.ceil(86400.0 / dt_pos))
     rt_pow = np.power(rt_f, 1.0 - n_f)
     c_pow = np.power(c_f, n_f)
 

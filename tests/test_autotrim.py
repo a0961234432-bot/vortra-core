@@ -334,3 +334,112 @@ def test_t_trm_06_bom_guard_and_cli_atomic_out_and_json(tmp_path: Path) -> None:
     overwritten = AircraftSpec.from_yaml(cfg_path)
     assert overwritten.extensions == {"vortra_cad": {"spar_slot_mm": 24.2}}
     assert any(v == "auto-sized" for v in overwritten.provenance.values())
+
+
+def test_traub_scalar_batch_parity_20_cases() -> None:
+    """Verify size==1 pure-Python float64 fast-path matches NumPy batch path (< 1e-12) across 20 cases."""
+    import numpy as np
+
+    from vortra_core.exceptions import PhysicsDomainError
+    from vortra_core.physics.battery import traub_coupled_stepping
+
+    # (v0, k1, vcut, r_dcir, p_req, cap_ah, peukert_n, rt_h, dod, dt_s, raise_on_coll, allow_all_coll)
+    cases: list[tuple[float, float, float, float, float, float, float, float, float, float, bool, bool]] = [
+        # Normal DoD terminations
+        (21.6, 0.30, 18.0, 0.042, 220.0, 12.0, 1.05, 1.0, 0.80, 1.0, True, False),
+        (21.6, 0.15, 16.0, 0.030, 180.0, 10.0, 1.08, 1.0, 0.75, 1.0, True, False),
+        (14.8, 0.10, 11.0, 0.025, 110.0, 8.0, 1.04, 1.0, 0.85, 2.0, True, False),
+        (25.2, 0.00, 18.0, 0.050, 300.0, 15.0, 1.12, 1.0, 0.80, 1.0, True, False),
+        (22.2, 0.05, 15.0, 0.020, 400.0, 16.0, 1.02, 2.0, 0.70, 5.0, True, False),
+        (29.6, 0.25, 20.0, 0.060, 260.0, 9.0, 1.10, 1.0, 0.65, 1.0, True, False),
+        (11.1, 0.08, 8.0, 0.018, 70.0, 5.0, 1.06, 0.5, 0.80, 0.5, True, False),
+        # v_cutoff terminations (steep k1 or high vcut)
+        (21.6, 0.90, 18.5, 0.042, 250.0, 12.0, 1.05, 1.0, 0.90, 1.0, True, False),
+        (21.6, 1.20, 17.5, 0.055, 280.0, 10.0, 1.05, 1.0, 0.95, 1.0, True, False),
+        (16.8, 0.80, 13.8, 0.040, 190.0, 6.0, 1.07, 1.0, 0.90, 1.0, True, False),
+        (25.2, 1.50, 21.0, 0.050, 320.0, 12.0, 1.03, 1.0, 0.90, 2.0, True, False),
+        (21.6, 0.60, 19.2, 0.060, 300.0, 12.0, 1.05, 1.0, 0.85, 1.0, True, False),
+        # Immediate t=0 cutoff (v_term_prev <= vcut)
+        (21.6, 0.30, 21.5, 0.050, 250.0, 12.0, 1.05, 1.0, 0.80, 1.0, True, False),
+        (14.8, 0.20, 14.2, 0.080, 200.0, 8.0, 1.05, 1.0, 0.80, 1.0, True, False),
+        # Initial voltage collapse (disc0 < 0)
+        (12.0, 0.20, 9.0, 0.500, 100.0, 5.0, 1.05, 1.0, 0.80, 1.0, False, True),
+        (12.0, 0.20, 9.0, 0.500, 100.0, 5.0, 1.05, 1.0, 0.80, 1.0, True, False),
+        (12.0, 0.20, 9.0, 0.500, 100.0, 5.0, 1.05, 1.0, 0.80, 1.0, False, False),
+        # Mid-discharge voltage collapse (V_ocv drops until V_ocv^2 < 4*R*P)
+        (20.0, 3.00, 1.0, 0.100, 850.0, 10.0, 1.05, 1.0, 0.95, 1.0, False, True),
+        (20.0, 3.00, 1.0, 0.100, 850.0, 10.0, 1.05, 1.0, 0.95, 1.0, True, False),
+        # High Peukert exponent + non-scalar 1-element array input
+        (22.0, 0.22, 16.5, 0.035, 240.0, 11.0, 1.25, 1.0, 0.82, 1.0, True, False),
+    ]
+    assert len(cases) == 20
+
+    for idx, (v0, k1, vcut, r_dcir, p_req, cap, pn, rt, dod, dt_s, raise_coll, allow_all) in enumerate(cases):
+        if raise_coll or not allow_all:
+            scalar_exc: type[Exception] | None = None
+            batch_exc: type[Exception] | None = None
+            s_res: dict[str, Any] | None = None
+            b_res: dict[str, Any] | None = None
+            try:
+                s_res = traub_coupled_stepping(
+                    v0, k1, vcut, r_dcir, p_req, cap, pn, rt, dod,
+                    dt_s=dt_s, raise_on_collapse=raise_coll, allow_all_collapse=allow_all,
+                )
+            except PhysicsDomainError:
+                scalar_exc = PhysicsDomainError
+
+            try:
+                b_res = traub_coupled_stepping(
+                    np.array([v0, v0]), k1, vcut, r_dcir, p_req, cap, pn, rt, dod,
+                    dt_s=dt_s, raise_on_collapse=raise_coll, allow_all_collapse=allow_all,
+                )
+            except PhysicsDomainError:
+                batch_exc = PhysicsDomainError
+
+            assert scalar_exc is batch_exc, f"Case {idx}: exception mismatch scalar={scalar_exc} batch={batch_exc}"
+            if scalar_exc is not None:
+                continue
+            assert s_res is not None and b_res is not None
+        else:
+            s_res = traub_coupled_stepping(
+                v0, k1, vcut, r_dcir, p_req, cap, pn, rt, dod,
+                dt_s=dt_s, raise_on_collapse=raise_coll, allow_all_collapse=allow_all,
+            )
+            b_res = traub_coupled_stepping(
+                np.array([v0, v0]), k1, vcut, r_dcir, p_req, cap, pn, rt, dod,
+                dt_s=dt_s, raise_on_collapse=raise_coll, allow_all_collapse=allow_all,
+            )
+
+        assert bool(s_res["voltage_collapse"]) == bool(b_res["voltage_collapse"][0]), f"Case {idx}: collapse mismatch"
+        if math.isnan(float(b_res["t_real_min"][0])):
+            assert math.isnan(float(s_res["t_real_min"])), f"Case {idx}: expected NaN t_real_min"
+        else:
+            assert float(s_res["t_real_min"]) == pytest.approx(float(b_res["t_real_min"][0]), abs=1e-12), (
+                f"Case {idx}: t_real_min mismatch"
+            )
+        if math.isnan(float(b_res["i_initial_a"][0])):
+            assert math.isnan(float(s_res["i_initial_a"])), f"Case {idx}: expected NaN i_initial_a"
+        else:
+            assert float(s_res["i_initial_a"]) == pytest.approx(float(b_res["i_initial_a"][0]), abs=1e-12), (
+                f"Case {idx}: i_initial_a mismatch"
+            )
+
+    # Also verify 1-element ndarray returns 1-element ndarray preserving shape
+    arr1 = traub_coupled_stepping(
+        np.array([21.6]), 0.30, 18.0, 0.042, 220.0, 12.0, 1.05, 1.0, 0.80,
+    )
+    arr2 = traub_coupled_stepping(
+        np.array([21.6, 21.6]), 0.30, 18.0, 0.042, 220.0, 12.0, 1.05, 1.0, 0.80,
+    )
+    assert isinstance(arr1["t_real_min"], np.ndarray) and arr1["t_real_min"].shape == (1,)
+    assert float(arr1["t_real_min"][0]) == pytest.approx(float(arr2["t_real_min"][0]), abs=1e-12)
+
+
+def test_autotrim_runtime_under_budget_with_scalar_fastpath() -> None:
+    """With scalar Traub fast-path, Auto-Trim completes default 480-eval budget well under 1.5 s."""
+    inf_spec = _make_infeasible_spec()
+    res = auto_trim(AutoTrimRequest(spec=inf_spec, caliber="limit", max_evals=480, timeout_s=10.0))
+    assert res.elapsed_s < 1.5, f"Auto-Trim took {res.elapsed_s:.3f}s (>= 1.5s)"
+    assert res.reason_code != "budget_exhausted"
+    assert res.status == "approximate"
+    assert res.reason_code == "infeasible"

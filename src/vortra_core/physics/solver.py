@@ -799,6 +799,7 @@ _PROVENANCE_TAINT_WEIGHT: dict[ProvenanceTier, float] = {
     "measured": 0.0,
     "simulated": 0.5,
     "literature": 0.8,
+    "auto-sized": 0.75,
     "assumed": 1.0,
 }
 
@@ -916,14 +917,34 @@ _RIGID_SKIN_TAINT_REPLACEMENTS: dict[
 }
 
 
+_AUTO_SIZED_EXTRA_SPECS: tuple[
+    tuple[str, str, str, ProvenanceTier, float, float | None, float | None], ...
+] = (
+    ("wing.x_spar_m", "", "stability", "auto-sized", 1e-2, 0.0, None),
+    ("tail.volume_h", "volume_h", "stability", "auto-sized", 1e-2, 1e-3, None),
+    ("structure.spar_od_m", "spar_od_m", "structures", "auto-sized", 1e-3, 1e-3, None),
+    ("structure.spar_thickness_m", "spar_thickness_m", "structures", "auto-sized", 1e-4, 1e-4, None),
+)
+
+
 def _get_taint_input_specs(
     spec: AircraftSpec,
 ) -> tuple[tuple[str, str, str, ProvenanceTier, float, float | None, float | None], ...]:
-    if spec.structure.skin_mode != "composite_or_rigid":
-        return _TAINT_INPUT_SPECS
-    return tuple(
-        _RIGID_SKIN_TAINT_REPLACEMENTS.get(entry[0], entry) for entry in _TAINT_INPUT_SPECS
+    base = (
+        _TAINT_INPUT_SPECS
+        if spec.structure.skin_mode != "composite_or_rigid"
+        else tuple(_RIGID_SKIN_TAINT_REPLACEMENTS.get(entry[0], entry) for entry in _TAINT_INPUT_SPECS)
     )
+    extras: list[tuple[str, str, str, ProvenanceTier, float, float | None, float | None]] = []
+    for entry in _AUTO_SIZED_EXTRA_SPECS:
+        path = entry[0]
+        if path == "tail.volume_h" and spec.tail.tail_type == "tailless":
+            continue
+        if spec.provenance.get(path) == "auto-sized":
+            extras.append(entry)
+    if not extras:
+        return base
+    return base + tuple(extras)
 
 
 def compute_taint_tracking(
@@ -949,7 +970,12 @@ def compute_taint_tracking(
     }
 
     unique_lvls = set(fidelity_map.values())
-    can_use_batch = len(unique_lvls) == 1 and next(iter(unique_lvls)) in ("L0", "L1")
+    has_non_batch_key = any(bkey == "" for _, bkey, *_ in taint_specs)
+    can_use_batch = (
+        len(unique_lvls) == 1
+        and next(iter(unique_lvls)) in ("L0", "L1")
+        and not has_non_batch_key
+    )
     n_inputs = len(taint_specs)
 
     # Sensitivity matrix S[k, i] = |(KPI_k(x_pert_i) - KPI_k(x))| / max(|KPI_k(x)|, 1e-9)
@@ -963,6 +989,16 @@ def compute_taint_tracking(
             return eff_lo, hi
         if path == "joints.d_pin_m":
             eff_hi = min(hi, spec.joints.w_tab_m * 0.99) if hi is not None else spec.joints.w_tab_m * 0.99
+            return lo, eff_hi
+        if path == "structure.spar_od_m":
+            eff_lo = max(lo or 1e-3, 2.0 * spec.structure.spar_thickness_m + 1e-4)
+            return eff_lo, hi
+        if path == "structure.spar_thickness_m":
+            eff_hi = (
+                min(hi, 0.49 * spec.structure.spar_od_m)
+                if hi is not None
+                else 0.49 * spec.structure.spar_od_m
+            )
             return lo, eff_hi
         return lo, hi
 

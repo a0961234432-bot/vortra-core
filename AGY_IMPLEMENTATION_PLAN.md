@@ -131,3 +131,40 @@ vortra-core/
 | **Gate B** | Vectorization, Monotonicity & Negative Injection | 5,000-run MC `< 3.0 s`, deterministic seed, `< 1e-12` vs scalar; monotonicity & Schrenk `< 0.5%`; all 5 negative injections trigger expected exceptions/warnings/`INFEASIBLE` frontier |
 | **Gate C** | Exporters & Round-Trip | `.xlsx`, offline HTML, `.tex`, `.param`, `.vspscript` generate cleanly; `.xlsx` has 0 formula errors; `import-gate3` round-trips Gate 3 data losslessly |
 | **Gate D** | Offline & Compliance | Network-blocked workbench passes 5,000-run MC + 5 exports with 0 network errors; `ruff check` 0 errors; `pytest` 100% pass; `pip-licenses` 0 GPL/LGPL; IP blacklist scan 0 hits in `vortra-core` |
+
+---
+
+## 6. v1.1 Generalization & v1.2-LTS Architecture (Stage 4 Schema SSOT + Stage 3B L2 Auto-Trim)
+
+### 6.1 v1.1 Four-Axis Orthogonal Topologies
+- `AircraftSpec` supports four orthogonal topology axes without breaking v1.0 numerical parity when omitted (external `--data-dir` L0 Golden Master residual `< 0.1%`):
+  1. `tail.tail_type ∈ {"conventional", "v_tail", "tailless"}` (with V-tail projected vs unfolded areas, tailless static margin `[5%, 12%]` / `[5%, 15%]`, and graceful `N/A` tail-load / tail-boom handling).
+  2. `structure.boom_layout ∈ {"single_boom", "twin_boom"}` (with `structure.y_boom_m < 0.5 * wing.span_m` and asymmetric twin-boom load distribution).
+  3. `structure.skin_mode ∈ {"corrugated_cardboard", "composite_or_rigid"}` (with `RigidSkinSpec` Bredt–Batho torsional shear & panel buckling checks).
+  4. `propulsion.n_motors >= 1` (per-motor thrust/ESC sizing, summed total current into DCIR + Traub battery stepping, and OEI thrust-margin diagnostics for multi-motor layouts).
+- Offline `vcore doctor` preflight verifies runtime environment, web static assets, RAG preset data, external `--data-dir`, and port availability.
+
+### 6.2 Stage 4 — Schema SSOT (`schema_version`, `extensions`, `"auto-sized"` Provenance)
+- **Version SSOT (`"1.2.0"`)**: Synchronized across `src/vortra_core/__init__.py`, `pyproject.toml`, `web/app.py` (`FastAPI(..., version=__version__)` & `GET /api/health`), and `web/static/app.js`.
+- **`AircraftSpec.schema_version`**: `Literal["1.1", "1.2"] = "1.2"`. Direct Python construction and JSON dict payloads default to `"1.2"`; legacy YAML inputs missing `"schema_version"` are backfilled to `"1.1"` exclusively at `AircraftSpec.from_yaml()` and YAML-string parsing endpoints (`/api/spec/parse-yaml`). `to_yaml()` / `/api/spec/to-yaml` preserve `schema_version`, automatically upgrading `"1.1"` to `"1.2"` when `extensions` is non-empty.
+- **`AircraftSpec.extensions`**: `dict[str, dict[str, Any]]` namespaced metadata store validated for:
+  - Top-level namespace keys matching `^[a-z][a-z0-9_-]*$` (`1 <= len <= 64`) mapping to `dict`.
+  - JSON-native finite primitive inner trees (`None | bool | int | float | str | list | dict[str, ...]`), rejecting `NaN`/`Inf`, `datetime`/`date`, and non-string keys.
+  - Nesting depth `<= 8` (top-level `extensions` at depth `0`, namespace dict at depth `1`) and UTF-8 JSON size `<= 65536` bytes (`64 KB`).
+  - Lossless passthrough across `from_yaml`, `to_yaml`, `solve` / `solve_single`, `/api/spec/parse-yaml`, `/api/spec/to-yaml`, `auto_trim()`, and all `:8765` UI edits.
+- **`ProvenanceTier` & Taint Tracking**:
+  - `ProvenanceTier` expands to `Literal["measured", "simulated", "literature", "assumed", "auto-sized"]` with `_PROVENANCE_TAINT_WEIGHT["auto-sized"] = 0.75`.
+  - `_TAINT_INPUT_SPECS` remains unchanged for non-auto-sized baselines; when `spec.provenance.get(path) == "auto-sized"`, `_get_taint_input_specs()` dynamically appends `wing.x_spar_m`, `tail.volume_h` (excluded when `tailless`), `structure.spar_od_m`, and `structure.spar_thickness_m`, enforcing coupled spar bounds and falling back to scalar `_solve_single_core()` perturbation when non-batch keys (`wing.x_spar_m`) are active.
+
+### 6.3 Stage 3B — Level 2 Auto-Trim Engine, CLI & `:8765` Diff Modal
+- **DTOs (`src/vortra_core/schema/autotrim.py`)**: `AutoTrimRequest`, `SpecFieldDiff`, `BottleneckAttribution`, and `AutoTrimResult` with fail-fast `PhysicsValidationError` guards (`caliber="bom"` without `bom_items`, unknown/hard-forbidden `locked_vars`, `max_evals < 1`, `timeout_s <= 0`).
+- **6-Lever L2 Auto-Trim Engine (`src/vortra_core/analysis/autotrim.py`)**:
+  - Whitelist levers only: `wing.span_m`, `wing.aspect_ratio`, `wing.x_spar_m`, `tail.volume_h` (auto-excluded for `tailless`), `structure.spar_od_m`, `structure.spar_thickness_m`.
+  - Auto-locks `"measured"` levers unless `allow_override_measured=True`; hard-forbids mission, topology, propulsion, and battery parameters.
+  - Short-circuits feasible baselines in `1` eval (`reason_code="already_feasible"`), guards zero-opt-eval timeouts (`status="solver_diverged"`), and optimizes `[0, 1]^d`-normalized levers via deterministic fixed-seed multi-start + `scipy.optimize.minimize` (BSD-3-Clause, zero new dependencies) over `_solve_single_core()` with coupled-domain projections and minimal-perturbation tie-breaking.
+  - Sets `provenance[field] = "auto-sized"` strictly on modified levers (`|after - before| > 1e-12`) and emits deterministic Top-3 `BottleneckAttribution` diagnostics with unlock guidance when `approximate` / `infeasible`.
+- **CLI & Offline Web Workbench (`:8765`)**:
+  - `vcore autotrim <config.yaml> [--caliber limit|bom] [--lock <field>...] [--allow-override-measured] [--max-evals <int>] [--timeout <float>] [--out <path>] [--force] [--json]` with exit code `2` on validation/guard/overwrite errors and atomic temp-file + `os.replace` writes for `--out`.
+  - `POST /api/autotrim` protected by `app.state.autotrim_lock` (immediate HTTP `409 Conflict` when busy), executing `auto_trim()` off-loop via `asyncio.to_thread` with `_sanitize_json` serialization and zero server-side file mutations.
+  - `:8765` UI adds 1-click `#autoTrimBtn` and native `<dialog id="autoTrimModal">` `Before -> After` Diff modal (Cancel leaves `state.spec` & YAML untouched; Apply updates in-memory `state.spec`, preserves `schema_version` & `extensions`, renders `#autoSizedBadge` + per-field `auto-sized` badges, and re-solves).
+  - `vcore doctor` adds `schema_v12` and `autotrim_smoke` offline readiness checks.

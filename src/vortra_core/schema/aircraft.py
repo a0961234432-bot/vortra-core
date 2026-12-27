@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
+import re
 from numbers import Integral
 from pathlib import Path
 from typing import Any, Literal
@@ -15,7 +17,7 @@ from vortra_core.exceptions import PhysicsValidationError
 
 FidelityLevel = Literal["L0", "L1", "L2", "L3"]
 CaliberMode = Literal["limit", "bom", "both"]
-ProvenanceTier = Literal["measured", "simulated", "literature", "assumed"]
+ProvenanceTier = Literal["measured", "simulated", "literature", "assumed", "auto-sized"]
 FluteType = Literal["E", "B", "C", "EE", "EB", "BC"]
 FuselageShape = Literal["box_tapered", "cylinder_tapered"]
 TailType = Literal["conventional", "v_tail", "tailless"]
@@ -627,7 +629,43 @@ class FidelityConfig(_StrictBase):
         }
 
 
+_EXT_NS_PATTERN = re.compile(r"^[a-z][a-z0-9_-]*$")
+_EXT_MAX_DEPTH = 8
+_EXT_MAX_BYTES = 65536
+
+
+def _validate_extension_node(node: Any, depth: int, path: str) -> None:
+    if depth > _EXT_MAX_DEPTH:
+        raise PhysicsValidationError(
+            f"{path} exceeds maximum nesting depth of {_EXT_MAX_DEPTH} (got {depth})"
+        )
+    if node is None or isinstance(node, (bool, str)):
+        return
+    if isinstance(node, int):
+        return
+    if isinstance(node, float):
+        if not math.isfinite(node):
+            raise PhysicsValidationError(f"{path} must be finite (got {node})")
+        return
+    if isinstance(node, list):
+        for idx, item in enumerate(node):
+            _validate_extension_node(item, depth + 1, f"{path}[{idx}]")
+        return
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if not isinstance(k, str):
+                raise PhysicsValidationError(
+                    f"{path} dict keys must be str, got {type(k).__name__}"
+                )
+            _validate_extension_node(v, depth + 1, f"{path}.{k}")
+        return
+    raise PhysicsValidationError(
+        f"{path} has unsupported non-JSON primitive type {type(node).__name__}"
+    )
+
+
 class AircraftSpec(_StrictBase):
+    schema_version: Literal["1.1", "1.2"] = "1.2"
     name: str = "generic_uav"
     description: str = ""
     mission: MissionRequirements = Field(default_factory=MissionRequirements)
@@ -647,6 +685,28 @@ class AircraftSpec(_StrictBase):
     bom_csv: str | None = None
     fidelity: FidelityConfig = Field(default_factory=FidelityConfig)
     provenance: dict[str, ProvenanceTier] = Field(default_factory=dict)
+    extensions: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    @field_validator("extensions", mode="after")
+    @classmethod
+    def _validate_extensions(
+        cls, value: dict[str, dict[str, Any]]
+    ) -> dict[str, dict[str, Any]]:
+        for ns, ns_payload in value.items():
+            if not (1 <= len(ns) <= 64) or not _EXT_NS_PATTERN.match(ns):
+                raise PhysicsValidationError(
+                    f"extensions namespace key '{ns}' must match ^[a-z][a-z0-9_-]*$ (len 1..64)"
+                )
+            _validate_extension_node(ns_payload, depth=1, path=f"extensions.{ns}")
+        try:
+            encoded = json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise PhysicsValidationError(f"extensions must be JSON-serializable: {exc}") from exc
+        if len(encoded) > _EXT_MAX_BYTES:
+            raise PhysicsValidationError(
+                f"extensions serialized UTF-8 size ({len(encoded)} bytes) exceeds {_EXT_MAX_BYTES} bytes"
+            )
+        return value
 
     @model_validator(mode="after")
     def _validate_cross_topology(self) -> AircraftSpec:
@@ -665,6 +725,8 @@ class AircraftSpec(_StrictBase):
             raw: dict[str, Any] = yaml.safe_load(fh)
         if not isinstance(raw, dict):
             raise PhysicsValidationError(f"YAML config {p} must be a mapping")
+        if "schema_version" not in raw:
+            raw = {**raw, "schema_version": "1.1"}
         spec = cls.model_validate(raw)
         if not spec.bom_items and spec.bom_csv:
             csv_path = Path(spec.bom_csv)
@@ -678,6 +740,8 @@ class AircraftSpec(_StrictBase):
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
         data = self.model_dump(mode="json")
+        if self.extensions and data.get("schema_version") == "1.1":
+            data["schema_version"] = "1.2"
         with p.open("w", encoding="utf-8") as fh:
             yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True)
         return p

@@ -29,6 +29,12 @@ from vortra_core.schema.aircraft import (
     load_bom_csv,
     save_bom_csv,
 )
+from vortra_core.schema.autotrim import (
+    AutoTrimRequest,
+    AutoTrimResult,
+    BottleneckAttribution,
+    SpecFieldDiff,
+)
 from vortra_core.schema.redlines import (
     RedlineCheck,
     RedlineReport,
@@ -57,9 +63,12 @@ __all__ = [
     "AircraftSpec",
     "AirfoilSpec",
     "AtmosphereResult",
+    "AutoTrimRequest",
+    "AutoTrimResult",
     "BatterySpec",
     "BomItem",
     "BoomLayout",
+    "BottleneckAttribution",
     "CaliberMode",
     "CardboardSpec",
     "ConfidenceTier",
@@ -89,6 +98,7 @@ __all__ = [
     "SchrenkResult",
     "SkinMode",
     "SolveBundle",
+    "SpecFieldDiff",
     "StabilityResult",
     "StructureSpec",
     "StructuresResult",

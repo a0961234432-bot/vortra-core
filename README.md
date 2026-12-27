@@ -25,3 +25,35 @@ vcore export path/to/config.yaml --format all --out path/to/exports
 # Launch 100% offline local web workbench (bilingual zh-TW / EN, auto-open browser)
 vcore serve --data-dir path/to/data --config aircraft.yaml --lang zh-TW --open
 ```
+
+## Linux / macOS & Remote Development
+
+Remote conversation environments and collaborator VMs automatically bootstrap via `.agents/environment.json` (installing Python 3.13, running `uv sync --locked --extra dev --python 3.13`, enabling `.githooks/pre-commit`, and adding `.venv/bin` to `PATH`).
+
+To set up manually:
+
+```bash
+uv python install 3.13
+uv sync --locked --extra dev --python 3.13
+git config core.hooksPath .githooks
+
+# Launch offline workbench (runs `vcore doctor` first; skips browser auto-open in headless/SSH sessions)
+./launch_workbench.sh
+./launch_workbench.sh --no-open --port 8765 --lang zh-TW
+./launch_workbench.sh path/to/data --config aircraft.yaml
+```
+
+## Verification Gate
+
+```bash
+uv run --no-sync vcore doctor
+uv run --no-sync ruff check src tests
+node --check src/vortra_core/web/static/app.js
+bash -n launch_workbench.sh
+VORTRA_CI=1 uv run --no-sync pytest -q
+```
+
+- All 8 headless browser E2E/CDP tests auto-detect Microsoft Edge, Google Chrome, Chromium, or Playwright Chromium across Windows, macOS, and Linux (override with `VORTRA_TEST_BROWSER`).
+- When `VORTRA_CI=1` is set, missing browser binaries fail loudly instead of skipping.
+- See `AGENTS.md` and `.agents/skills/` for repository invariants, IP isolation rules, and remote workbench inspection SOPs.
+

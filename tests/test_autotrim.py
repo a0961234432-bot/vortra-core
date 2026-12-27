@@ -264,11 +264,15 @@ def test_t_trm_05_budget_and_timeout_solver_diverged_safety() -> None:
     assert res_budget.evals_used <= 5
     _assert_all_finite(res_budget.model_dump(mode="json"))
 
-    # Invalid request bounds fail fast
+    # Invalid request bounds fail fast (lower and upper bounds)
     with pytest.raises(PhysicsValidationError):
         AutoTrimRequest(spec=unfeasible, max_evals=0)
     with pytest.raises(PhysicsValidationError):
         AutoTrimRequest(spec=unfeasible, timeout_s=0.0)
+    with pytest.raises(PhysicsValidationError):
+        AutoTrimRequest(spec=unfeasible, max_evals=5001)
+    with pytest.raises(PhysicsValidationError):
+        AutoTrimRequest(spec=unfeasible, timeout_s=61.0)
 
 
 def test_t_trm_06_bom_guard_and_cli_atomic_out_and_json(tmp_path: Path) -> None:
@@ -334,6 +338,22 @@ def test_t_trm_06_bom_guard_and_cli_atomic_out_and_json(tmp_path: Path) -> None:
     overwritten = AircraftSpec.from_yaml(cfg_path)
     assert overwritten.extensions == {"vortra_cad": {"spar_slot_mm": 24.2}}
     assert any(v == "auto-sized" for v in overwritten.provenance.values())
+
+    # 6. solver_diverged exits with code 1 and skips writing --out (use unfeasible no_bom_yaml on limit caliber)
+    div_out = tmp_path / "should_not_exist.yaml"
+    proc_div = _run_vcore(
+        "autotrim",
+        str(no_bom_yaml),
+        "--max-evals",
+        "1",
+        "--out",
+        str(div_out),
+        "--json",
+    )
+    assert proc_div.returncode == 1
+    div_parsed = AutoTrimResult.model_validate(json.loads(proc_div.stdout))
+    assert div_parsed.status == "solver_diverged"
+    assert not div_out.exists()
 
 
 def test_traub_scalar_batch_parity_20_cases() -> None:
@@ -434,12 +454,21 @@ def test_traub_scalar_batch_parity_20_cases() -> None:
     assert isinstance(arr1["t_real_min"], np.ndarray) and arr1["t_real_min"].shape == (1,)
     assert float(arr1["t_real_min"][0]) == pytest.approx(float(arr2["t_real_min"][0]), abs=1e-12)
 
+    # Extreme non-physical underflow probe (i0_s == 0.0, n > 1): no ZeroDivisionError, matches batch
+    s_uf = traub_coupled_stepping(100.0, 0.1, 10.0, 1e-9, 1e-9, 10.0, 1.05, 1.0, 0.8)
+    b_uf = traub_coupled_stepping(
+        np.array([100.0, 100.0]), 0.1, 10.0, 1e-9, 1e-9, 10.0, 1.05, 1.0, 0.8
+    )
+    assert bool(s_uf["voltage_collapse"]) == bool(b_uf["voltage_collapse"][0]) is False
+    assert float(s_uf["t_real_min"]) == pytest.approx(float(b_uf["t_real_min"][0]), abs=1e-12)
+
 
 def test_autotrim_runtime_under_budget_with_scalar_fastpath() -> None:
-    """With scalar Traub fast-path, Auto-Trim completes default 480-eval budget well under 1.5 s."""
+    """With scalar Traub fast-path and proportional budget allocation, Auto-Trim explores past 88 evals."""
     inf_spec = _make_infeasible_spec()
     res = auto_trim(AutoTrimRequest(spec=inf_spec, caliber="limit", max_evals=480, timeout_s=10.0))
-    assert res.elapsed_s < 1.5, f"Auto-Trim took {res.elapsed_s:.3f}s (>= 1.5s)"
+    assert res.elapsed_s < 4.0, f"Auto-Trim took {res.elapsed_s:.3f}s (>= 4.0s)"
+    assert res.evals_used > 100, f"Expected budget utilization past legacy 88-eval choke, got {res.evals_used}"
     assert res.reason_code != "budget_exhausted"
     assert res.status == "approximate"
     assert res.reason_code == "infeasible"

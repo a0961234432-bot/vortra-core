@@ -224,9 +224,7 @@ def _cmd_koh(args: argparse.Namespace) -> int:
 
 def _write_autotrim_yaml_atomic(spec: AircraftSpec, out_path: Path) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    data = spec.model_dump(mode="json")
-    if spec.extensions and data.get("schema_version") == "1.1":
-        data["schema_version"] = "1.2"
+    data = spec.to_yaml_dict()
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -275,15 +273,16 @@ def _cmd_autotrim(args: argparse.Namespace) -> int:
             timeout_s=args.timeout,
         )
         res: AutoTrimResult = auto_trim(req)
-        if args.out is not None:
+        if args.out is not None and res.status != "solver_diverged":
             _write_autotrim_yaml_atomic(res.spec, args.out)
     except (PhysicsValidationError, PhysicsDomainError, ValidationError, yaml.YAMLError, OSError) as exc:
         print(f"autotrim error: {exc}", file=sys.stderr)
         return 2
 
+    exit_code = 1 if res.status == "solver_diverged" else 0
     if args.json:
         print(json.dumps(res.model_dump(mode="json"), indent=2, ensure_ascii=False))
-        return 0
+        return exit_code
 
     print(
         f"[Auto-Trim | {res.spec.name} | caliber={args.caliber} | "
@@ -302,8 +301,11 @@ def _cmd_autotrim(args: argparse.Namespace) -> int:
             f"{bn.unlock_guidance}"
         )
     if args.out is not None:
-        print(f"  Wrote trimmed config: {args.out}")
-    return 0
+        if res.status == "solver_diverged":
+            print("  Skipped writing --out because Auto-Trim returned solver_diverged.")
+        else:
+            print(f"  Wrote trimmed config: {args.out}")
+    return exit_code
 
 
 def register_analysis_subcommands(subparsers: Any) -> None:

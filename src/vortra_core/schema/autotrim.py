@@ -20,6 +20,9 @@ _AUTOTRIM_WHITELIST: tuple[str, ...] = (
     "structure.spar_thickness_m",
 )
 
+MAX_AUTOTRIM_EVALS: int = 5000
+MAX_AUTOTRIM_TIMEOUT_S: float = 60.0
+
 
 class _AutoTrimBase(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
@@ -39,17 +42,22 @@ class AutoTrimRequest(_AutoTrimBase):
             raise PhysicsValidationError(
                 "Auto-Trim with caliber='bom' requires non-empty spec.bom_items"
             )
-        if isinstance(self.max_evals, bool) or self.max_evals < 1:
+        if (
+            isinstance(self.max_evals, bool)
+            or self.max_evals < 1
+            or self.max_evals > MAX_AUTOTRIM_EVALS
+        ):
             raise PhysicsValidationError(
-                f"AutoTrimRequest.max_evals must be >= 1, got {self.max_evals}"
+                f"AutoTrimRequest.max_evals must be in [1, {MAX_AUTOTRIM_EVALS}], got {self.max_evals}"
             )
         if (
             isinstance(self.timeout_s, bool)
             or not math.isfinite(self.timeout_s)
             or self.timeout_s <= 0.0
+            or self.timeout_s > MAX_AUTOTRIM_TIMEOUT_S
         ):
             raise PhysicsValidationError(
-                f"AutoTrimRequest.timeout_s must be finite and > 0, got {self.timeout_s}"
+                f"AutoTrimRequest.timeout_s must be finite and in (0, {MAX_AUTOTRIM_TIMEOUT_S}], got {self.timeout_s}"
             )
         allowed = set(_AUTOTRIM_WHITELIST)
         for field_path in self.locked_vars:

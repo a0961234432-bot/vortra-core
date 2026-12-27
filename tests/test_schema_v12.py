@@ -291,3 +291,61 @@ def test_tsch04_auto_sized_provenance_taint_and_exporters(tmp_path: Path) -> Non
         assert wb["01_KPI_Summary"]["H2"].value == pytest.approx(auto_bundle.taint_pct)
     finally:
         wb.close()
+
+    # Legacy v1.1 spec with 'auto-sized' provenance and empty extensions upgrades schema_version '1.1'->'1.2'
+    v11_auto = base_spec.model_copy(
+        update={
+            "schema_version": "1.1",
+            "extensions": {},
+            "provenance": {"wing.span_m": "auto-sized"},
+        }
+    )
+    out_v11_yaml = tmp_path / "v11_auto_upgraded.yaml"
+    v11_auto.to_yaml(out_v11_yaml)
+    import yaml
+
+    dumped = yaml.safe_load(out_v11_yaml.read_text(encoding="utf-8"))
+    assert dumped["schema_version"] == "1.2"
+    assert v11_auto.to_yaml_dict()["schema_version"] == "1.2"
+
+    # Also verify /api/spec/to-yaml upgrades v1.1 -> v1.2 when 'auto-sized' is present
+    import socket
+    import threading
+    import time
+    import urllib.request
+
+    import uvicorn
+
+    from vortra_core.web.app import create_app
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = int(s.getsockname()[1])
+
+    app = create_app()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        base_url = f"http://127.0.0.1:{port}"
+        dl = time.monotonic() + 10.0
+        while time.monotonic() < dl:
+            try:
+                with urllib.request.urlopen(f"{base_url}/api/health", timeout=1.0) as r:
+                    if r.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.05)
+
+        req = urllib.request.Request(
+            f"{base_url}/api/spec/to-yaml",
+            data=json.dumps({"spec": v11_auto.model_dump(mode="json")}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            assert resp.status == 200
+            body_yaml = resp.read().decode("utf-8")
+        assert yaml.safe_load(body_yaml)["schema_version"] == "1.2"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5.0)

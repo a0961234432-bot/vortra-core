@@ -1275,6 +1275,20 @@ def test_t_web_02_autotrim_concurrent_409_conflict(
             urllib.request.urlopen(bad_req, timeout=5.0)
         assert exc_422.value.code == 422
 
+        # Validation fail-fast check: excessive max_evals / timeout_s -> HTTP 422 (prevents lock DoS)
+        for bad_payload in (
+            {"spec": spec_dict, "max_evals": 10000},
+            {"spec": spec_dict, "timeout_s": 120.0},
+        ):
+            dos_req = urllib.request.Request(
+                f"{base_url}/api/autotrim",
+                data=json.dumps(bad_payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with pytest.raises(urllib.error.HTTPError) as exc_bound:
+                urllib.request.urlopen(dos_req, timeout=5.0)
+            assert exc_bound.value.code == 422
+
         first_result: dict[str, Any] = {}
         first_err: list[BaseException] = []
 

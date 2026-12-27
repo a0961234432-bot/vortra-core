@@ -736,12 +736,22 @@ class AircraftSpec(_StrictBase):
                 spec = spec.model_copy(update={"bom_items": load_bom_csv(csv_path)})
         return spec
 
+    def to_yaml_dict(self) -> dict[str, Any]:
+        """Serialize to JSON-native dict, upgrading schema_version '1.1'->'1.2' when v1.2 features are used."""
+        data = self.model_dump(mode="json")
+        uses_v12 = (
+            bool(self.extensions)
+            or any(v == "auto-sized" for v in self.provenance.values())
+            or any(it.provenance == "auto-sized" for it in self.bom_items)
+        )
+        if uses_v12 and data.get("schema_version") == "1.1":
+            data["schema_version"] = "1.2"
+        return data
+
     def to_yaml(self, path: str | Path) -> Path:
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        data = self.model_dump(mode="json")
-        if self.extensions and data.get("schema_version") == "1.1":
-            data["schema_version"] = "1.2"
+        data = self.to_yaml_dict()
         with p.open("w", encoding="utf-8") as fh:
             yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True)
         return p

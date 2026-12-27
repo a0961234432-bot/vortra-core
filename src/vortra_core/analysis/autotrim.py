@@ -692,9 +692,86 @@ def auto_trim(request: AutoTrimRequest) -> AutoTrimResult:
             raise _BudgetExhaustedError()
         return val
 
-    # Evaluate baseline u0 in opt loop first so opt_evals >= 1 when budget allows
-    with contextlib.suppress(_BudgetExhaustedError):
-        _eval_u_tracked(u0)
+    # Stage 1: Coupled-gradient L-BFGS-B from baseline u0 (preserves minimal perturbation)
+    # Note: before_bundle already evaluated u0 (evals_used == 1), so do not duplicate u0 here.
+    if (
+        not best_passed
+        and not stopped_by_budget
+        and evals_used < request.max_evals
+        and time.monotonic() < t_deadline
+    ):
+        rem_evals = request.max_evals - evals_used
+        if rem_evals >= d + 2:
+            stage1_cap = min(rem_evals, max(32, int(0.32 * request.max_evals)))
+            with contextlib.suppress(_BudgetExhaustedError):
+                minimize(
+                    _eval_u_tracked,
+                    u0.copy(),
+                    method="L-BFGS-B",
+                    bounds=[(0.0, 1.0)] * d,
+                    options={"maxiter": 18, "maxfun": stage1_cap, "eps": 1e-2, "ftol": 1e-6},
+                )
+
+    # Stage 2A: Deterministic multi-start warm-start grid whenever baseline remains infeasible
+    # (runs even if L-BFGS-B converged at an infeasible local minimum or rem_evals < d + 2)
+    viol_before_warm = best_viol
+    if (
+        not best_passed
+        and not stopped_by_budget
+        and evals_used < request.max_evals
+        and time.monotonic() < t_deadline
+    ):
+        rem_evals = request.max_evals - evals_used
+        n_warm = min(max(6, request.max_evals // 40), max(2, rem_evals // 3 + 1))
+        warm_points = _build_warm_start_points(u0, active_levers, n_warm, rng)
+        try:
+            for u_pt in warm_points[1:]:
+                _eval_u_tracked(u_pt)
+                if best_passed:
+                    break
+        except _BudgetExhaustedError:
+            pass
+
+    # Optional short L-BFGS-B polish if warm-start uncovered a strictly better basin
+    if (
+        not best_passed
+        and best_viol < viol_before_warm - 1e-9
+        and not stopped_by_budget
+        and evals_used < request.max_evals
+        and time.monotonic() < t_deadline
+    ):
+        rem_evals = request.max_evals - evals_used
+        if rem_evals >= d + 2:
+            polish_cap = min(rem_evals, max(24, int(0.16 * request.max_evals)))
+            with contextlib.suppress(_BudgetExhaustedError):
+                minimize(
+                    _eval_u_tracked,
+                    best_u.copy(),
+                    method="L-BFGS-B",
+                    bounds=[(0.0, 1.0)] * d,
+                    options={"maxiter": 12, "maxfun": polish_cap, "eps": 1e-2, "ftol": 1e-6},
+                )
+
+    # Stage 2B: Powell fallback whenever still infeasible and budget/time remain
+    if (
+        not best_passed
+        and not stopped_by_budget
+        and evals_used < request.max_evals
+        and time.monotonic() < t_deadline
+    ):
+        rem_evals = request.max_evals - evals_used
+        powell_cap = min(rem_evals, max(24, int(0.28 * request.max_evals)))
+        if powell_cap >= d + 2:
+            with contextlib.suppress(_BudgetExhaustedError):
+                minimize(
+                    _eval_u_tracked,
+                    best_u.copy(),
+                    method="Powell",
+                    bounds=[(0.0, 1.0)] * d,
+                    options={"maxfev": powell_cap, "xtol": 1.5e-2, "ftol": 1e-4},
+                )
+        else:
+            stopped_by_budget = True
 
     if opt_evals == 0:
         clean_bundle = _sanitize_bundle(before_bundle)
@@ -712,73 +789,7 @@ def auto_trim(request: AutoTrimRequest) -> AutoTrimResult:
             message="Optimization executed zero evaluations within budget/timeout.",
         )
 
-    # Stage 1: Coupled-gradient L-BFGS-B from baseline u0 (preserves minimal perturbation)
-    lbfgs_converged = False
-    powell_converged = False
-    if (
-        not best_passed
-        and not stopped_by_budget
-        and evals_used < request.max_evals
-        and time.monotonic() < t_deadline
-    ):
-        rem_evals = request.max_evals - evals_used
-        if rem_evals >= d + 2:
-            try:
-                lbfgs_res = minimize(
-                    _eval_u_tracked,
-                    u0.copy(),
-                    method="L-BFGS-B",
-                    bounds=[(0.0, 1.0)] * d,
-                    options={"maxiter": 7, "maxfun": min(rem_evals, 65), "eps": 1e-2, "ftol": 1e-4},
-                )
-                lbfgs_converged = bool(lbfgs_res.success)
-            except _BudgetExhaustedError:
-                pass
-        else:
-            stopped_by_budget = True
-
-    # Stage 2: Deterministic warm-start grid + Powell fallback if still unfeasible and ample time/budget remain
-    if (
-        not best_passed
-        and not stopped_by_budget
-        and evals_used < request.max_evals
-        and (t_deadline - time.monotonic()) > 0.35 * float(request.timeout_s)
-        and not (lbfgs_converged and (t_deadline - time.monotonic()) < 0.50 * float(request.timeout_s))
-    ):
-        rem_evals = request.max_evals - evals_used
-        n_warm = min(5, max(2, rem_evals // 10))
-        warm_points = _build_warm_start_points(u0, active_levers, n_warm, rng)
-        try:
-            for u_pt in warm_points[1:]:
-                _eval_u_tracked(u_pt)
-                if best_passed:
-                    break
-        except _BudgetExhaustedError:
-            pass
-
-    if (
-        not best_passed
-        and not stopped_by_budget
-        and evals_used < request.max_evals
-        and (t_deadline - time.monotonic()) > 0.35 * float(request.timeout_s)
-        and not lbfgs_converged
-    ):
-        rem_evals = request.max_evals - evals_used
-        powell_cap = min(rem_evals, 18)
-        if powell_cap >= d + 2:
-            with contextlib.suppress(_BudgetExhaustedError):
-                powell_res = minimize(
-                    _eval_u_tracked,
-                    best_u.copy(),
-                    method="Powell",
-                    bounds=[(0.0, 1.0)] * d,
-                    options={"maxfev": powell_cap, "xtol": 2e-2, "ftol": 1e-3},
-                )
-                powell_converged = bool(powell_res.success)
-        elif not lbfgs_converged:
-            stopped_by_budget = True
-
-    if not best_passed and not lbfgs_converged and not powell_converged and evals_used >= request.max_evals:
+    if not best_passed and (evals_used >= request.max_evals or time.monotonic() >= t_deadline):
         stopped_by_budget = True
 
     # Finalize spec, provenance, diffs, and single full after_bundle evaluation

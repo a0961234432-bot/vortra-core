@@ -154,9 +154,14 @@ def traub_coupled_stepping(
         else:
             i0_s = (v0_s - math.sqrt(disc0)) / (2.0 * r_s)
             collapsed_s = False
-            rt_pow_s = rt_s ** (1.0 - n_s)
+            one_minus_n = 1.0 - n_s
+            rt_pow_s = rt_s**one_minus_n
             c_pow_s = c_s**n_s
-            c0_s = (i0_s ** (1.0 - n_s)) * rt_pow_s * c_pow_s
+            c0_s = (
+                math.inf
+                if (i0_s <= 0.0 and one_minus_n < 0.0)
+                else (i0_s**one_minus_n) * rt_pow_s * c_pow_s
+            )
             c_rem_target_s = (1.0 - dod_s) * c0_s
             c_j_s = c0_s
             sum_ah_s = 0.0
@@ -167,7 +172,6 @@ def traub_coupled_stepping(
                 t_end_s_val = 0.0
             else:
                 two_r = 2.0 * r_s
-                one_minus_n = 1.0 - n_s
                 for step in range(max_steps):
                     v_ocv = v0_s - k1_s * (c0_s - c_j_s)
                     disc = v_ocv * v_ocv - 4.0 * r_s * p_s
@@ -183,7 +187,11 @@ def traub_coupled_stepping(
                     i_next = (v_ocv - math.sqrt(disc)) / two_r
                     v_term = v_ocv - i_next * r_s
                     sum_ah_s += i_next * dt_h
-                    c_next = (i_next**one_minus_n) * rt_pow_s * c_pow_s - sum_ah_s
+                    c_next = (
+                        math.inf
+                        if (i_next <= 0.0 and one_minus_n < 0.0)
+                        else (i_next**one_minus_n) * rt_pow_s * c_pow_s - sum_ah_s
+                    )
 
                     if c_next <= c_rem_target_s:
                         denom_dod = c_j_s - c_next

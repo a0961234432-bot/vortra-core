@@ -2072,18 +2072,36 @@
     const tb = bundle.taint_breakdown || {};
     const totalB = Object.values(tb).reduce((a, b) => a + (Number(b) || 0), 0);
     let segs;
+    const provMap = (state.spec && state.spec.provenance) || {};
     if (totalB > 0) {
       segs = Object.entries(tb).map(([k, v]) => {
         const pct = ((Number(v) || 0) / totalB) * 100;
-        const col = k.includes("meas")
-          ? cssVar("--status-ok")
-          : k.includes("sim")
-            ? cssVar("--status-info")
-            : k.includes("auto")
-              ? cssVar("--accent-primary")
-              : k.includes("lit")
-                ? cssVar("--status-warn")
-                : cssVar("--status-danger");
+        const fieldPath = k.startsWith("input.")
+          ? k.slice(6)
+          : k.startsWith("sensitivity.")
+            ? k.slice(12)
+            : null;
+        const tier = fieldPath ? provMap[fieldPath] : null;
+        const col =
+          tier === "measured"
+            ? cssVar("--status-ok")
+            : tier === "simulated"
+              ? cssVar("--status-info")
+              : tier === "auto-sized"
+                ? cssVar("--accent-primary")
+                : tier === "literature"
+                  ? cssVar("--status-warn")
+                  : tier === "assumed"
+                    ? cssVar("--status-danger")
+                    : k.includes("meas")
+                      ? cssVar("--status-ok")
+                      : k.includes("sim")
+                        ? cssVar("--status-info")
+                        : k.includes("auto")
+                          ? cssVar("--accent-primary")
+                          : k.includes("lit")
+                            ? cssVar("--status-warn")
+                            : cssVar("--status-danger");
         return { label: k, pct, color: col };
       });
     } else {

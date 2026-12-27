@@ -564,9 +564,7 @@ def create_app(
         body = await _read_json_dict(request)
         spec = _extract_spec_from_body(body)
         stem = "".join(c if (c.isalnum() or c in "-_") else "_" for c in spec.name) or "vortra_uav"
-        data = spec.model_dump(mode="json")
-        if spec.extensions and data.get("schema_version") == "1.1":
-            data["schema_version"] = "1.2"
+        data = spec.to_yaml_dict()
         yaml_text = yaml.safe_dump(
             _sanitize_json(data),
             sort_keys=False,

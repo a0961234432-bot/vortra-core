@@ -1,23 +1,31 @@
-"""CLI subcommands for Slice 3 analysis & KOH calibration (`mc`, `sensitivity`, `advise`, `pareto`, `koh`)."""
+"""CLI subcommands for Slice 3 analysis, KOH calibration & L2 Auto-Trim (`mc`, `sensitivity`, `advise`, `pareto`, `koh`, `autotrim`)."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import json
+import os
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import yaml
+from pydantic import ValidationError
 
 from vortra_core.analysis.advise import advise
+from vortra_core.analysis.autotrim import auto_trim
 from vortra_core.analysis.montecarlo import run_monte_carlo
 from vortra_core.analysis.pareto import run_pareto_nsga2
 from vortra_core.analysis.sensitivity import run_taguchi_sn, run_tornado_sensitivity
 from vortra_core.calibration.koh import fit_koh_calibration
-from vortra_core.exceptions import PhysicsValidationError
+from vortra_core.exceptions import PhysicsDomainError, PhysicsValidationError
 from vortra_core.physics.solver import solve_batch, solve_single
 from vortra_core.schema.aircraft import AircraftSpec
+from vortra_core.schema.autotrim import AutoTrimRequest, AutoTrimResult
 
 
 def _cmd_mc(args: argparse.Namespace) -> int:
@@ -214,6 +222,90 @@ def _cmd_koh(args: argparse.Namespace) -> int:
     return 0
 
 
+def _write_autotrim_yaml_atomic(spec: AircraftSpec, out_path: Path) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    data = spec.model_dump(mode="json")
+    if spec.extensions and data.get("schema_version") == "1.1":
+        data["schema_version"] = "1.2"
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=out_path.parent,
+            prefix=".vcore_autotrim_",
+            suffix=".yaml",
+            delete=False,
+        ) as tf:
+            tmp_path = Path(tf.name)
+            yaml.safe_dump(data, tf, sort_keys=False, allow_unicode=True)
+            tf.flush()
+            os.fsync(tf.fileno())
+        os.replace(tmp_path, out_path)
+    except Exception:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+        raise
+
+
+def _cmd_autotrim(args: argparse.Namespace) -> int:
+    try:
+        if args.out is not None:
+            if args.out.resolve() == args.config.resolve() and not args.force:
+                print(
+                    f"Refusing to overwrite input config '{args.config}' without --force.",
+                    file=sys.stderr,
+                )
+                return 2
+            if args.out.exists() and args.out.is_dir():
+                print(
+                    f"Output path '{args.out}' is a directory; specify a YAML file path.",
+                    file=sys.stderr,
+                )
+                return 2
+
+        spec = AircraftSpec.from_yaml(args.config)
+        req = AutoTrimRequest(
+            spec=spec,
+            caliber=args.caliber,
+            locked_vars=list(args.lock or []),
+            allow_override_measured=bool(args.allow_override_measured),
+            max_evals=args.max_evals,
+            timeout_s=args.timeout,
+        )
+        res: AutoTrimResult = auto_trim(req)
+        if args.out is not None:
+            _write_autotrim_yaml_atomic(res.spec, args.out)
+    except (PhysicsValidationError, PhysicsDomainError, ValidationError, yaml.YAMLError, OSError) as exc:
+        print(f"autotrim error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(res.model_dump(mode="json"), indent=2, ensure_ascii=False))
+        return 0
+
+    print(
+        f"[Auto-Trim | {res.spec.name} | caliber={args.caliber} | "
+        f"status={res.status} ({res.reason_code}) | evals={res.evals_used} | elapsed={res.elapsed_s:.3f}s]"
+    )
+    print(f"  {res.message}")
+    for d in res.diffs:
+        ovr = " [overrode measured]" if d.overrode_measured else ""
+        print(
+            f"  {d.field:26s}: {d.before:.6g} -> {d.after:.6g} {d.unit} ({d.delta_pct:+.2f}%){ovr}"
+        )
+    for idx, bn in enumerate(res.bottlenecks, start=1):
+        pair = f"{bn.redline_a} <-> {bn.redline_b}" if bn.redline_b else bn.redline_a
+        print(
+            f"  Bottleneck #{idx} ({pair}, sev={bn.severity:.3g}, levers={bn.conflicting_levers}): "
+            f"{bn.unlock_guidance}"
+        )
+    if args.out is not None:
+        print(f"  Wrote trimmed config: {args.out}")
+    return 0
+
+
 def register_analysis_subcommands(subparsers: Any) -> None:
     """Attach Slice 3 analysis & KOH subcommands to vcore CLI subparsers."""
     p_mc = subparsers.add_parser("mc", help="Run vectorized Monte Carlo uncertainty analysis")
@@ -270,3 +362,32 @@ def register_analysis_subcommands(subparsers: Any) -> None:
     p_koh.add_argument("--caliber", choices=["limit", "bom"], default="limit")
     p_koh.add_argument("--json", action="store_true", help="Emit JSON result")
     p_koh.set_defaults(func=_cmd_koh)
+
+    p_trim = subparsers.add_parser(
+        "autotrim",
+        help="Run Level 2 6-lever Auto-Trim to satisfy hard redlines",
+    )
+    p_trim.add_argument("config", type=Path, help="Path to aircraft YAML config")
+    p_trim.add_argument("--caliber", choices=["limit", "bom"], default="limit", help="Weight caliber")
+    p_trim.add_argument(
+        "--lock",
+        action="extend",
+        nargs="+",
+        default=[],
+        help="Whitelist lever(s) to lock during Auto-Trim",
+    )
+    p_trim.add_argument(
+        "--allow-override-measured",
+        action="store_true",
+        help="Allow Auto-Trim to modify levers marked provenance='measured'",
+    )
+    p_trim.add_argument("--max-evals", type=int, default=480, help="Maximum solver evaluations")
+    p_trim.add_argument("--timeout", type=float, default=10.0, help="Soft optimization timeout in seconds")
+    p_trim.add_argument("--out", type=Path, default=None, help="Output YAML path (atomic write)")
+    p_trim.add_argument(
+        "--force",
+        action="store_true",
+        help="Allow --out to overwrite input config YAML",
+    )
+    p_trim.add_argument("--json", action="store_true", help="Emit AutoTrimResult JSON")
+    p_trim.set_defaults(func=_cmd_autotrim)

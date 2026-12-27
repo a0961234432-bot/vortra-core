@@ -384,6 +384,78 @@ def _check_port(port: int, host: str = "127.0.0.1") -> dict[str, Any]:
     )
 
 
+def _check_schema_v12() -> dict[str, Any]:
+    try:
+        from typing import get_args
+
+        from vortra_core.exceptions import PhysicsValidationError
+        from vortra_core.physics.solver import _PROVENANCE_TAINT_WEIGHT
+        from vortra_core.schema.aircraft import AircraftSpec, ProvenanceTier, WingSpec
+
+        tier_args = set(get_args(ProvenanceTier))
+        if "auto-sized" not in tier_args:
+            return _make_result(
+                "schema_v12",
+                "FAIL",
+                "ProvenanceTier 缺少 'auto-sized' 層級定義。",
+                remediation="請確認 schema/aircraft.py 已升級至 v1.2.0。",
+            )
+        if _PROVENANCE_TAINT_WEIGHT.get("auto-sized") != 0.75:
+            return _make_result(
+                "schema_v12",
+                "FAIL",
+                f"_PROVENANCE_TAINT_WEIGHT['auto-sized'] 權重異常：{_PROVENANCE_TAINT_WEIGHT.get('auto-sized')}",
+                remediation="請確認 physics/solver.py 已設定 'auto-sized' 權重為 0.75。",
+            )
+
+        spec = AircraftSpec(
+            wing=WingSpec(span_m=1.8, aspect_ratio=6.0),
+            extensions={"vortra_doctor": {"probe": True}},
+            provenance={"wing.span_m": "auto-sized"},
+        )
+        if spec.schema_version != "1.2" or spec.extensions != {"vortra_doctor": {"probe": True}}:
+            return _make_result(
+                "schema_v12",
+                "FAIL",
+                f"AircraftSpec v1.2 預設欄位或 extensions 驗證異常（schema_version={spec.schema_version!r}）。",
+                remediation="請檢查 schema/aircraft.py 的 schema_version 與 extensions 定義。",
+            )
+
+        rejected = False
+        try:
+            AircraftSpec(
+                wing=WingSpec(span_m=1.8, aspect_ratio=6.0),
+                extensions={"bad key!": {"x": 1}},
+            )
+        except PhysicsValidationError:
+            rejected = True
+        if not rejected:
+            return _make_result(
+                "schema_v12",
+                "FAIL",
+                "AircraftSpec.extensions 未正確攔截不合法的 namespace key。",
+                remediation="請檢查 schema/aircraft.py 的 _validate_extensions 驗證規則。",
+            )
+    except Exception as exc:
+        return _make_result(
+            "schema_v12",
+            "FAIL",
+            f"Schema v1.2 檢查失敗（{type(exc).__name__}: {exc}）",
+            remediation="請檢查 vortra_core/schema/aircraft.py 與 physics/solver.py。",
+            details={"error": str(exc)},
+        )
+
+    return _make_result(
+        "schema_v12",
+        "OK",
+        "Schema v1.2（schema_version、extensions 無損驗證與 auto-sized 溯源層級）檢查通過。",
+        details={
+            "supported_schema_versions": ["1.1", "1.2"],
+            "auto_sized_weight": 0.75,
+        },
+    )
+
+
 def run_doctor(
     *,
     data_dir: Path | None = None,
@@ -396,6 +468,7 @@ def run_doctor(
         _check_python_env(),
         _check_web_assets(),
         _check_rag_data(),
+        _check_schema_v12(),
         _check_data_dir(data_dir, config),
         _check_port(port, host=host),
     ]

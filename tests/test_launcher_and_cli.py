@@ -176,6 +176,7 @@ def test_export_html_bilingual_default_zhtw_and_en_and_xss() -> None:
 def test_headless_edge_config_switcher_and_bilingual_toggle(tmp_path: Path) -> None:
     """Headless Edge opens in zh-TW with default config, switches config, and toggles zh-TW/en."""
     from test_web_offline import (
+        CDP_STARTUP_TIMEOUT_S,
         _free_port,
         _headless_browser_args,
         _MiniCDPClient,
@@ -204,7 +205,7 @@ def test_headless_edge_config_switcher_and_bilingual_toggle(tmp_path: Path) -> N
                 text=True,
             )
             ws_url = ""
-            deadline = time.monotonic() + 10.0
+            deadline = time.monotonic() + CDP_STARTUP_TIMEOUT_S
             while time.monotonic() < deadline:
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:

@@ -310,6 +310,7 @@ def test_fix7_vn_envelope_vd_negative_load_factor() -> None:
 def test_fix8_html_escaping_in_export_html_and_web_workbench(tmp_path: Path) -> None:
     """Fix 8: export_html and web workbench escape dynamic HTML strings against XSS."""
     from test_web_offline import (
+        CDP_STARTUP_TIMEOUT_S,
         _free_port,
         _headless_browser_args,
         _MiniCDPClient,
@@ -371,7 +372,7 @@ def test_fix8_html_escaping_in_export_html_and_web_workbench(tmp_path: Path) -> 
                 text=True,
             )
             ws_url = ""
-            deadline = time.monotonic() + 10.0
+            deadline = time.monotonic() + CDP_STARTUP_TIMEOUT_S
             while time.monotonic() < deadline:
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:

@@ -24,6 +24,9 @@ import pytest
 import uvicorn
 import yaml
 
+# Cold headless Chromium start on shared CI runners can exceed 10 s; allow override.
+CDP_STARTUP_TIMEOUT_S: float = float(os.environ.get("VORTRA_CDP_STARTUP_TIMEOUT", "30"))
+
 _KNOWN_BROWSER_PATHS: tuple[str, ...] = (
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
@@ -359,7 +362,7 @@ def test_headless_edge_network_blocked_mc_and_exports(tmp_path: Path) -> None:
             )
 
             ws_url = ""
-            deadline = time.monotonic() + 10.0
+            deadline = time.monotonic() + CDP_STARTUP_TIMEOUT_S
             while time.monotonic() < deadline:
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
@@ -517,7 +520,7 @@ def test_t_web_rt_presets_zero_json_pareto_diff_and_html_parity(tmp_path: Path) 
                 text=True,
             )
             ws_url = ""
-            deadline = time.monotonic() + 10.0
+            deadline = time.monotonic() + CDP_STARTUP_TIMEOUT_S
             while time.monotonic() < deadline:
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
@@ -801,7 +804,7 @@ def test_t_unfly_01_web_ui_and_html_export_zero_nan(tmp_path: Path) -> None:
                 text=True,
             )
             ws_url = ""
-            dl = time.monotonic() + 10.0
+            dl = time.monotonic() + CDP_STARTUP_TIMEOUT_S
             while time.monotonic() < dl:
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
@@ -941,7 +944,7 @@ def test_headless_edge_v11_topology_controls_presets_svg_and_html_parity(tmp_pat
                 text=True,
             )
             ws_url = ""
-            deadline = time.monotonic() + 10.0
+            deadline = time.monotonic() + CDP_STARTUP_TIMEOUT_S
             while time.monotonic() < deadline:
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
@@ -1424,7 +1427,7 @@ def test_t_web_01_headless_edge_autotrim_diff_modal_cancel_apply_and_badges(tmp_
                 text=True,
             )
             ws_url = ""
-            dl = time.monotonic() + 10.0
+            dl = time.monotonic() + CDP_STARTUP_TIMEOUT_S
             while time.monotonic() < dl:
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
@@ -1673,7 +1676,7 @@ def test_web_autotrim_modal_locks_and_measured_override(tmp_path: Path) -> None:
                 text=True,
             )
             ws_url = ""
-            dl = time.monotonic() + 10.0
+            dl = time.monotonic() + CDP_STARTUP_TIMEOUT_S
             while time.monotonic() < dl:
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0) as r:
